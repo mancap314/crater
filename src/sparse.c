@@ -387,10 +387,9 @@ CraterStatus crater_csr_dgemm_t_dense(const CraterCsrMatrix *A, const double *B,
     if (!A || !A->indptr || !B || !C || k == 0u) {
         return CRATER_ERR_INVALID_ARG;
     }
-    bool use_avx2 = false;
 #if CRATER_SPARSE_HAS_X86
     CraterCpuFeatures f = crater_cpu_features();
-    use_avx2 = f.avx2 && f.fma;
+    bool use_avx2 = f.avx2 && f.fma;
 #endif
     memset(C, 0, A->n_cols * k * sizeof(double));
     for (size_t i = 0u; i < A->n_rows; ++i) {
