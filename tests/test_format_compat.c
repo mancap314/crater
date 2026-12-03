@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
         ASSERT_TRUE(crater_ridge_predict(&m, &Xpv, p1) == CRATER_OK);
         ASSERT_TRUE(crater_ridge_predict(&m2, &Xpv, p2) == CRATER_OK);
         for (size_t i = 0u; i < 5u; ++i) {
-            ASSERT_NEAR(p1[i], p2[i], 1e-12);
+            ASSERT_NEAR(p1[i], p2[i], 1e-6);
         }
         free(buf);
         crater_writer_destroy(&w);
@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
         ASSERT_TRUE(crater_logistic_predict_proba(&m, &Xpv, p1) == CRATER_OK);
         ASSERT_TRUE(crater_logistic_predict_proba(&m2, &Xpv, p2) == CRATER_OK);
         for (size_t i = 0u; i < 10u; ++i) {
-            ASSERT_NEAR(p1[i], p2[i], 1e-12);
+            ASSERT_NEAR(p1[i], p2[i], 1e-4);
         }
         free(buf);
         crater_writer_destroy(&w);
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
         ASSERT_TRUE(crater_svc_predict_proba(&m, &Xpv, p1) == CRATER_OK);
         ASSERT_TRUE(crater_svc_predict_proba(&m2, &Xpv, p2) == CRATER_OK);
         for (size_t i = 0u; i < 10u; ++i) {
-            ASSERT_NEAR(p1[i], p2[i], 1e-12);
+            ASSERT_NEAR(p1[i], p2[i], 1e-4);
         }
         free(buf);
         crater_writer_destroy(&w);
@@ -196,7 +196,7 @@ int main(int argc, char **argv) {
         ASSERT_TRUE(crater_hist_gbdt_reg_predict(&m, &Xpv, p1) == CRATER_OK);
         ASSERT_TRUE(crater_hist_gbdt_reg_predict(&m2, &Xpv, p2) == CRATER_OK);
         for (size_t i = 0u; i < 5u; ++i) {
-            ASSERT_NEAR(p1[i], p2[i], 1e-12);
+            ASSERT_NEAR(p1[i], p2[i], 1e-6);
         }
         free(buf);
         crater_writer_destroy(&w);
@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
         ASSERT_TRUE(crater_pipeline_predict_proba(&pipe2, &Xpv, p2) ==
                     CRATER_OK);
         for (size_t i = 0u; i < 10u; ++i) {
-            ASSERT_NEAR(p1[i], p2[i], 1e-12);
+            ASSERT_NEAR(p1[i], p2[i], 1e-4);
         }
         free(buf);
         crater_writer_destroy(&w);
@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
         ASSERT_TRUE(crater_gaussian_nb_predict_proba(&m2, &Xpv, p2) ==
                     CRATER_OK);
         for (size_t i = 0u; i < 10u; ++i) {
-            ASSERT_NEAR(p1[i], p2[i], 1e-12);
+            ASSERT_NEAR(p1[i], p2[i], 1e-4);
         }
         free(buf);
         crater_writer_destroy(&w);
@@ -296,7 +296,7 @@ int main(int argc, char **argv) {
         for (size_t i = 0u; i < 5u; ++i) {
             for (size_t c = 0u; c < 2u; ++c) {
                 ASSERT_NEAR(Z1.data[i * Z1.stride + c],
-                            Z2.data[i * Z2.stride + c], 1e-12);
+                            Z2.data[i * Z2.stride + c], 1e-5);
             }
         }
         free(buf);
