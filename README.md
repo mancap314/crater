@@ -1,5 +1,13 @@
 # crater `v1.0.0`
 
+[![CI](https://github.com/mancap314/crater/actions/workflows/ci.yml/badge.svg)](https://github.com/mancap314/crater/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mancap314/crater?color=blue)](https://github.com/mancap314/crater/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Standard: C11](https://img.shields.io/badge/C-11-informational.svg)](https://en.cppreference.com/w/c/11)
+[![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](#building-installing--consuming)
+[![SIMD](https://img.shields.io/badge/SIMD-AVX2%2FFMA%20%7C%20ARM64%20NEON-orange.svg)](#highlights-in-v100)
+[![scikit-learn parity](https://img.shields.io/badge/sklearn%20parity-75%2F75%20passing-success.svg)](#verification--hardening)
+
 A fast, **100% pure C11 classical machine learning library** featuring a **dual math backend** (zero-dependency C11 + runtime-dispatched AVX2/FMA and ARM64 NEON by default, plus optional `CRATER_ENABLE_OPENBLAS` for CBLAS/LAPACKE), sparse CSR solvers, production Histogram GBDT, `sample_weight` & `class_weight` support, serializable `CraterPipeline` / `CraterColumnTransformer`, parallel `GridSearchCV` / `RandomizedSearchCV`, a zero-copy [`crunch`](https://github.com/mancap314/crunch) columnar bridge (`crater_crunch.h`), **75/75 `scikit-learn` numerical parity checks**, and **22/22 head-to-head benchmark wins (1.15×–42.1× faster than `scikit-learn 1.9.1`)**.
 
 ---
