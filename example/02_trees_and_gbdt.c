@@ -36,7 +36,14 @@ int main(void) {
     crater_dt_clf_destroy(&dt);
 
     /* Parallel Random Forest */
-    CraterRFParams rp = {80u, CRATER_CRITERION_GINI, 10u, 2u, 1u, 0u, true, 42u};
+    CraterRFParams rp = {.n_estimators = 80u,
+                         .criterion = CRATER_CRITERION_GINI,
+                         .max_depth = 10u,
+                         .min_samples_split = 2u,
+                         .min_samples_leaf = 1u,
+                         .max_features = 0u,
+                         .bootstrap = true,
+                         .seed = 42u};
     CraterRandomForestClassifier rf;
     crater_rf_clf_init(&rf, rp);
     crater_rf_clf_fit(&rf, &Vtr, y);

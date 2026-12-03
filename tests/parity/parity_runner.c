@@ -232,8 +232,14 @@ int main(int argc, char **argv) {
             }
             crater_dt_reg_destroy(&m);
         } else if (strcmp(op, "rf_reg") == 0) {
-            CraterRFParams rp = {50u, CRATER_CRITERION_MSE, 0u, 2u, 1u, 0u,
-                                 true, 42u};
+            CraterRFParams rp = {.n_estimators = 50u,
+                                 .criterion = CRATER_CRITERION_MSE,
+                                 .max_depth = 0u,
+                                 .min_samples_split = 2u,
+                                 .min_samples_leaf = 1u,
+                                 .max_features = 0u,
+                                 .bootstrap = true,
+                                 .seed = 42u};
             CraterRandomForestRegressor m;
             crater_rf_reg_init(&m, rp);
             st = crater_rf_reg_fit(&m, &Vtr, ytr);
@@ -341,8 +347,14 @@ int main(int argc, char **argv) {
             }
             crater_dt_clf_destroy(&m);
         } else if (strcmp(op, "rf_clf") == 0) {
-            CraterRFParams rp = {50u, CRATER_CRITERION_GINI, 0u, 2u, 1u, 0u,
-                                 true, 42u};
+            CraterRFParams rp = {.n_estimators = 50u,
+                                 .criterion = CRATER_CRITERION_GINI,
+                                 .max_depth = 0u,
+                                 .min_samples_split = 2u,
+                                 .min_samples_leaf = 1u,
+                                 .max_features = 0u,
+                                 .bootstrap = true,
+                                 .seed = 42u};
             CraterRandomForestClassifier m;
             crater_rf_clf_init(&m, rp);
             st = crater_rf_clf_fit(&m, &Vtr, ytr);

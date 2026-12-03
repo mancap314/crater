@@ -107,6 +107,7 @@ typedef struct CraterSVC {
     double tol;
     size_t max_iter;
     size_t cache_mb;
+    bool probability; /* enable Platt scaling (3-fold internal CV) */
     bool fitted;
     size_t n_features;
     size_t n_classes;
@@ -114,17 +115,23 @@ typedef struct CraterSVC {
     int64_t *classes;
     size_t n_models; /* 1 for binary, n_classes*(n_classes-1)/2 for OvO */
     CraterBinarySvmModel *models;
+    double *platt_a; /* length n_models when probability == true */
+    double *platt_b; /* length n_models when probability == true */
 } CraterSVC;
 
 void crater_svc_init(CraterSVC *m, double C, CraterKernelType kernel,
                      double gamma, double coef0, int degree, double tol,
                      size_t max_iter);
+void crater_svc_set_probability(CraterSVC *m, bool enable);
 void crater_svc_destroy(CraterSVC *m);
 CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
                             const int64_t *y);
 CraterStatus crater_svc_decision_function(const CraterSVC *m,
                                           const CraterMatrixView *X,
                                           double *scores_out);
+CraterStatus crater_svc_predict_proba(const CraterSVC *m,
+                                      const CraterMatrixView *X,
+                                      double *proba_out);
 CraterStatus crater_svc_predict(const CraterSVC *m, const CraterMatrixView *X,
                                 int64_t *y_out);
 CraterStatus crater_svc_save(const CraterSVC *m, CraterWriter *w);

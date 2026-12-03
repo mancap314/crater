@@ -93,7 +93,7 @@ static void sort_vi(ValIdx *a, size_t n) {
  * Parallel Global Feature Presorter (used by DecisionTree & RandomForest)
  * ========================================================================= */
 typedef struct PresortCtx {
-    const double *X_col;
+    const double *const *cols;
     size_t n_rows;
     uint32_t *sorted_idx;
 } PresortCtx;
@@ -108,7 +108,7 @@ static void presort_worker(size_t f_start, size_t f_end, size_t worker_id,
         return;
     }
     for (size_t f = f_start; f < f_end; ++f) {
-        const double *col = ctx->X_col + f * n;
+        const double *col = ctx->cols[f];
         for (size_t i = 0u; i < n; ++i) {
             buf[i].val = col[i];
             buf[i].idx = (uint32_t)i;
@@ -122,14 +122,14 @@ static void presort_worker(size_t f_start, size_t f_end, size_t worker_id,
     free(buf);
 }
 
-CraterStatus crater_tree_presort_features(const double *X_col, size_t n_rows,
-                                          size_t n_cols,
-                                          uint32_t **out_sorted_idx) {
+CraterStatus crater_tree_presort_columns(const double *const *cols,
+                                         size_t n_rows, size_t n_cols,
+                                         uint32_t **out_sorted_idx) {
     uint32_t *sidx = (uint32_t *)malloc(n_rows * n_cols * sizeof(uint32_t));
     if (!sidx) {
         return CRATER_ERR_OOM;
     }
-    PresortCtx ctx = {X_col, n_rows, sidx};
+    PresortCtx ctx = {cols, n_rows, sidx};
     if (n_cols >= 2u && n_rows >= 256u) {
         crater_pool_parallel_for(crater_global_pool(), n_cols, 1u,
                                  presort_worker, &ctx);
@@ -138,6 +138,19 @@ CraterStatus crater_tree_presort_features(const double *X_col, size_t n_rows,
     }
     *out_sorted_idx = sidx;
     return CRATER_OK;
+}
+
+static void normalize_tree_imp(double *imp, size_t p) {
+    double s = 0.0;
+    for (size_t f = 0u; f < p; ++f) {
+        s += imp[f];
+    }
+    if (s > 0.0) {
+        double inv = 1.0 / s;
+        for (size_t f = 0u; f < p; ++f) {
+            imp[f] *= inv;
+        }
+    }
 }
 
 static inline double impurity_clf(const uint32_t *counts, size_t n_classes,
@@ -218,7 +231,7 @@ static CraterStatus ensure_node_cap_reg(CraterDecisionTreeRegressor *m) {
  * ========================================================================= */
 typedef struct ClfBuildCtx {
     CraterDecisionTreeClassifier *m;
-    const double *X_col;
+    const double *const *cols;
     const uint32_t *presorted_idx; /* optional n_cols x n_rows */
     size_t n_rows;
     size_t n_cols;
@@ -241,7 +254,7 @@ static void eval_clf_feature_presorted(
     double parent_imp, const uint32_t *tot, uint32_t *lc, uint32_t *rc,
     int32_t *best_feat, double *best_thresh, double *best_gain) {
     size_t n = ctx->n_rows, K = ctx->n_classes;
-    const double *col = ctx->X_col + f * n;
+    const double *col = ctx->cols[f];
     const uint32_t *ord = ctx->presorted_idx + f * n;
     const uint16_t *wmap = ctx->weight_map;
 
@@ -348,7 +361,7 @@ static void clf_par_split_worker(size_t f0, size_t f1, size_t worker_id,
                                        pctx->parent_imp, pctx->tot, lc, rc, &bf,
                                        &bt, &bg);
         } else {
-            const double *col = ctx->X_col + f * ctx->n_rows;
+            const double *col = ctx->cols[f];
             for (size_t i = 0u; i < pctx->n_sub; ++i) {
                 uint32_t s = pctx->samples[i];
                 vi[i].val = col[s];
@@ -535,7 +548,7 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
                                            &best_thresh, &best_gain);
                 continue;
             }
-            const double *col = ctx->X_col + f * ctx->n_rows;
+            const double *col = ctx->cols[f];
             for (size_t i = 0u; i < n_sub; ++i) {
                 uint32_t s = samples[i];
                 ctx->vi_buf[i].val = col[s];
@@ -604,7 +617,7 @@ split_found:
         return node_id;
     }
 
-    const double *bcol = ctx->X_col + (size_t)best_feat * ctx->n_rows;
+    const double *bcol = ctx->cols[best_feat];
     size_t nl = 0u, nr = 0u;
     for (size_t i = 0u; i < n_sub; ++i) {
         uint32_t s = samples[i];
@@ -629,6 +642,10 @@ split_found:
                 (double)tot[c] * inv_n;
         }
         return node_id;
+    }
+
+    if (ctx->m->feature_importances) {
+        ctx->m->feature_importances[best_feat] += (double)n_sub * best_gain;
     }
 
     int32_t left_id = build_clf_node(ctx, samples, nl, depth + 1u);
@@ -661,17 +678,18 @@ void crater_dt_clf_destroy(CraterDecisionTreeClassifier *m) {
         return;
     }
     crater_aligned_free(m->classes);
+    crater_aligned_free(m->feature_importances);
     free(m->nodes);
     free(m->leaf_probas);
     memset(m, 0, sizeof(*m));
 }
 
-CraterStatus crater_dt_clf_fit_colmajor(
-    CraterDecisionTreeClassifier *m, const double *X_col, size_t n_rows,
+CraterStatus crater_dt_clf_fit_columns(
+    CraterDecisionTreeClassifier *m, const double *const *cols, size_t n_rows,
     size_t n_cols, const int64_t *y_idx, size_t n_classes,
     const int64_t *classes, const uint32_t *sample_indices, size_t n_sub,
     const uint32_t *presorted_idx) {
-    if (!m || !X_col || !y_idx || !classes || n_rows == 0u || n_cols == 0u ||
+    if (!m || !cols || !y_idx || !classes || n_rows == 0u || n_cols == 0u ||
         n_classes == 0u || n_sub == 0u) {
         return CRATER_ERR_INVALID_ARG;
     }
@@ -682,6 +700,8 @@ CraterStatus crater_dt_clf_fit_colmajor(
     m->n_classes = n_classes;
     m->classes = (int64_t *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
                                                  n_classes * sizeof(int64_t));
+    m->feature_importances = (double *)crater_aligned_calloc(
+        CRATER_SIMD_ALIGN, n_cols, sizeof(double));
     uint32_t *samples = (uint32_t *)malloc(n_sub * sizeof(uint32_t));
     ValIdx *vi_buf = (ValIdx *)malloc(n_sub * sizeof(ValIdx));
     uint32_t *part_buf = (uint32_t *)malloc(n_sub * sizeof(uint32_t));
@@ -691,9 +711,9 @@ CraterStatus crater_dt_clf_fit_colmajor(
     uint32_t *tot_c = (uint32_t *)malloc(n_classes * sizeof(uint32_t));
     uint32_t *left_c = (uint32_t *)malloc(n_classes * sizeof(uint32_t));
     uint32_t *right_c = (uint32_t *)malloc(n_classes * sizeof(uint32_t));
-    if (!m->classes || !samples || !vi_buf || !part_buf ||
-        (presorted_idx && !wmap) || !feat_perm || !tot_c || !left_c ||
-        !right_c) {
+    if (!m->classes || !m->feature_importances || !samples || !vi_buf ||
+        !part_buf || (presorted_idx && !wmap) || !feat_perm || !tot_c ||
+        !left_c || !right_c) {
         free(samples);
         free(vi_buf);
         free(part_buf);
@@ -724,7 +744,7 @@ CraterStatus crater_dt_clf_fit_colmajor(
     ClfBuildCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.m = m;
-    ctx.X_col = X_col;
+    ctx.cols = cols;
     ctx.presorted_idx = presorted_idx;
     ctx.n_rows = n_rows;
     ctx.n_cols = n_cols;
@@ -753,6 +773,7 @@ CraterStatus crater_dt_clf_fit_colmajor(
     free(right_c);
 
     if (ctx.status == CRATER_OK) {
+        normalize_tree_imp(m->feature_importances, n_cols);
         m->fitted = true;
     } else {
         crater_dt_clf_destroy(m);
@@ -760,10 +781,12 @@ CraterStatus crater_dt_clf_fit_colmajor(
     return ctx.status;
 }
 
-CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
-                               const CraterMatrixView *X, const int64_t *y) {
-    if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
-        return CRATER_ERR_INVALID_ARG;
+CraterStatus crater_dt_clf_fit_columnar(CraterDecisionTreeClassifier *m,
+                                        const CraterColumnarView *X,
+                                        const int64_t *y) {
+    if (!m || !X || !X->cols || !y || X->n_rows == 0u || X->n_cols == 0u) {
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_dt_clf_fit_columnar: invalid arg");
     }
     CraterLabelEncoder le;
     crater_label_encoder_init(&le);
@@ -772,27 +795,50 @@ CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
         return st;
     }
     int64_t *y_idx = (int64_t *)malloc(X->n_rows * sizeof(int64_t));
-    CraterMatrix Xt;
     if (!y_idx) {
         crater_label_encoder_destroy(&le);
         return CRATER_ERR_OOM;
     }
     crater_label_encoder_transform(&le, y, X->n_rows, y_idx);
-    st = crater_matrix_transpose(X, &Xt);
-    if (st == CRATER_OK) {
-        uint32_t *presorted = NULL;
-        if (X->n_rows >= 256u) {
-            crater_tree_presort_features(Xt.data, X->n_rows, X->n_cols,
-                                         &presorted);
-        }
-        st = crater_dt_clf_fit_colmajor(m, Xt.data, X->n_rows, X->n_cols, y_idx,
-                                        le.n_classes, le.classes, NULL,
-                                        X->n_rows, presorted);
-        free(presorted);
-        crater_matrix_destroy(&Xt);
+    uint32_t *presorted = NULL;
+    if (X->n_rows >= 256u) {
+        crater_tree_presort_columns(X->cols, X->n_rows, X->n_cols, &presorted);
     }
+    st = crater_dt_clf_fit_columns(m, X->cols, X->n_rows, X->n_cols, y_idx,
+                                   le.n_classes, le.classes, NULL, X->n_rows,
+                                   presorted);
+    free(presorted);
     free(y_idx);
     crater_label_encoder_destroy(&le);
+    return st;
+}
+
+CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
+                               const CraterMatrixView *X, const int64_t *y) {
+    if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_dt_clf_fit: invalid arg");
+    }
+    CraterMatrix Xt;
+    CraterStatus st = crater_matrix_transpose(X, &Xt);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    const double **cols = (const double **)malloc(X->n_cols * sizeof(double *));
+    if (!cols) {
+        crater_matrix_destroy(&Xt);
+        return CRATER_ERR_OOM;
+    }
+    for (size_t f = 0u; f < X->n_cols; ++f) {
+        cols[f] = Xt.data + f * X->n_rows;
+    }
+    CraterColumnarView view = {.n_rows = X->n_rows,
+                               .n_cols = X->n_cols,
+                               .cols = cols,
+                               .validities = NULL};
+    st = crater_dt_clf_fit_columnar(m, &view, y);
+    free(cols);
+    crater_matrix_destroy(&Xt);
     return st;
 }
 
@@ -899,6 +945,7 @@ CraterStatus crater_dt_clf_save(const CraterDecisionTreeClassifier *m,
     crater_write_u32(w, (uint32_t)m->params.criterion);
     crater_write_u64(w, (uint64_t)m->n_features);
     crater_write_i64_array(w, m->classes, m->n_classes);
+    crater_write_f64_array(w, m->feature_importances, m->n_features);
     write_tree_nodes(w, m->nodes, m->n_nodes);
     crater_write_f64_array(w, m->leaf_probas, m->n_proba_entries);
     return crater_writer_finish_model(w);
@@ -917,6 +964,13 @@ CraterStatus crater_dt_clf_load(CraterDecisionTreeClassifier *m,
     m->params.criterion = (CraterTreeCriterion)crater_read_u32(r);
     m->n_features = (size_t)crater_read_u64(r);
     st = crater_read_i64_array_alloc(r, &m->classes, &m->n_classes);
+    if (st == CRATER_OK) {
+        size_t n_imp = 0u;
+        st = crater_read_f64_array_alloc(r, &m->feature_importances, &n_imp);
+        if (st == CRATER_OK && n_imp != m->n_features) {
+            st = CRATER_ERR_FORMAT;
+        }
+    }
     if (st == CRATER_OK) {
         st = read_tree_nodes(r, &m->nodes, &m->n_nodes);
         m->cap_nodes = m->n_nodes;
@@ -950,7 +1004,7 @@ CraterStatus crater_dt_clf_load(CraterDecisionTreeClassifier *m,
  * ========================================================================= */
 typedef struct RegBuildCtx {
     CraterDecisionTreeRegressor *m;
-    const double *X_col;
+    const double *const *cols;
     const uint32_t *presorted_idx;
     size_t n_rows;
     size_t n_cols;
@@ -970,7 +1024,7 @@ static void eval_reg_feature_presorted(const RegBuildCtx *ctx, size_t f,
                                        double *best_thresh,
                                        double *best_proxy) {
     size_t n = ctx->n_rows;
-    const double *col = ctx->X_col + f * n;
+    const double *col = ctx->cols[f];
     const uint32_t *ord = ctx->presorted_idx + f * n;
     const uint16_t *wmap = ctx->weight_map;
 
@@ -1079,7 +1133,7 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
                                        &best_feat, &best_thresh, &best_proxy);
             continue;
         }
-        const double *col = ctx->X_col + f * ctx->n_rows;
+        const double *col = ctx->cols[f];
         for (size_t i = 0u; i < n_sub; ++i) {
             uint32_t s = samples[i];
             ctx->vi_buf[i].val = col[s];
@@ -1112,7 +1166,7 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
         return node_id;
     }
 
-    const double *bcol = ctx->X_col + (size_t)best_feat * ctx->n_rows;
+    const double *bcol = ctx->cols[best_feat];
     size_t nl = 0u, nr = 0u;
     for (size_t i = 0u; i < n_sub; ++i) {
         uint32_t s = samples[i];
@@ -1125,6 +1179,10 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
     memcpy(samples + nl, ctx->part_buf, nr * sizeof(uint32_t));
     if (nl < min_leaf || nr < min_leaf) {
         return node_id;
+    }
+
+    if (ctx->m->feature_importances) {
+        ctx->m->feature_importances[best_feat] += best_proxy;
     }
 
     int32_t left_id = build_reg_node(ctx, samples, nl, depth + 1u);
@@ -1157,21 +1215,24 @@ void crater_dt_reg_destroy(CraterDecisionTreeRegressor *m) {
     if (!m) {
         return;
     }
+    crater_aligned_free(m->feature_importances);
     free(m->nodes);
     memset(m, 0, sizeof(*m));
 }
 
-CraterStatus crater_dt_reg_fit_colmajor(
-    CraterDecisionTreeRegressor *m, const double *X_col, size_t n_rows,
+CraterStatus crater_dt_reg_fit_columns(
+    CraterDecisionTreeRegressor *m, const double *const *cols, size_t n_rows,
     size_t n_cols, const double *y, const uint32_t *sample_indices,
     size_t n_sub, const uint32_t *presorted_idx) {
-    if (!m || !X_col || !y || n_rows == 0u || n_cols == 0u || n_sub == 0u) {
+    if (!m || !cols || !y || n_rows == 0u || n_cols == 0u || n_sub == 0u) {
         return CRATER_ERR_INVALID_ARG;
     }
     CraterTreeParams params = m->params;
     crater_dt_reg_destroy(m);
     m->params = params;
     m->n_features = n_cols;
+    m->feature_importances = (double *)crater_aligned_calloc(
+        CRATER_SIMD_ALIGN, n_cols, sizeof(double));
 
     uint32_t *samples = (uint32_t *)malloc(n_sub * sizeof(uint32_t));
     ValIdx *vi_buf = (ValIdx *)malloc(n_sub * sizeof(ValIdx));
@@ -1179,13 +1240,14 @@ CraterStatus crater_dt_reg_fit_colmajor(
     uint16_t *wmap =
         presorted_idx ? (uint16_t *)malloc(n_rows * sizeof(uint16_t)) : NULL;
     size_t *feat_perm = (size_t *)malloc(n_cols * sizeof(size_t));
-    if (!samples || !vi_buf || !part_buf || (presorted_idx && !wmap) ||
-        !feat_perm) {
+    if (!m->feature_importances || !samples || !vi_buf || !part_buf ||
+        (presorted_idx && !wmap) || !feat_perm) {
         free(samples);
         free(vi_buf);
         free(part_buf);
         free(wmap);
         free(feat_perm);
+        crater_dt_reg_destroy(m);
         return CRATER_ERR_OOM;
     }
     if (sample_indices) {
@@ -1206,7 +1268,7 @@ CraterStatus crater_dt_reg_fit_colmajor(
     RegBuildCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.m = m;
-    ctx.X_col = X_col;
+    ctx.cols = cols;
     ctx.presorted_idx = presorted_idx;
     ctx.n_rows = n_rows;
     ctx.n_cols = n_cols;
@@ -1228,6 +1290,7 @@ CraterStatus crater_dt_reg_fit_colmajor(
     free(feat_perm);
 
     if (ctx.status == CRATER_OK) {
+        normalize_tree_imp(m->feature_importances, n_cols);
         m->fitted = true;
     } else {
         crater_dt_reg_destroy(m);
@@ -1235,23 +1298,49 @@ CraterStatus crater_dt_reg_fit_colmajor(
     return ctx.status;
 }
 
+CraterStatus crater_dt_reg_fit_columnar(CraterDecisionTreeRegressor *m,
+                                        const CraterColumnarView *X,
+                                        const double *y) {
+    if (!m || !X || !X->cols || !y || X->n_rows == 0u || X->n_cols == 0u) {
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_dt_reg_fit_columnar: invalid arg");
+    }
+    uint32_t *presorted = NULL;
+    if (X->n_rows >= 256u) {
+        crater_tree_presort_columns(X->cols, X->n_rows, X->n_cols, &presorted);
+    }
+    CraterStatus st = crater_dt_reg_fit_columns(m, X->cols, X->n_rows,
+                                                X->n_cols, y, NULL, X->n_rows,
+                                                presorted);
+    free(presorted);
+    return st;
+}
+
 CraterStatus crater_dt_reg_fit(CraterDecisionTreeRegressor *m,
                                const CraterMatrixView *X, const double *y) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_dt_reg_fit: invalid arg");
     }
     CraterMatrix Xt;
     CraterStatus st = crater_matrix_transpose(X, &Xt);
     if (st != CRATER_OK) {
         return st;
     }
-    uint32_t *presorted = NULL;
-    if (X->n_rows >= 256u) {
-        crater_tree_presort_features(Xt.data, X->n_rows, X->n_cols, &presorted);
+    const double **cols = (const double **)malloc(X->n_cols * sizeof(double *));
+    if (!cols) {
+        crater_matrix_destroy(&Xt);
+        return CRATER_ERR_OOM;
     }
-    st = crater_dt_reg_fit_colmajor(m, Xt.data, X->n_rows, X->n_cols, y, NULL,
-                                    X->n_rows, presorted);
-    free(presorted);
+    for (size_t f = 0u; f < X->n_cols; ++f) {
+        cols[f] = Xt.data + f * X->n_rows;
+    }
+    CraterColumnarView view = {.n_rows = X->n_rows,
+                               .n_cols = X->n_cols,
+                               .cols = cols,
+                               .validities = NULL};
+    st = crater_dt_reg_fit_columnar(m, &view, y);
+    free(cols);
     crater_matrix_destroy(&Xt);
     return st;
 }
@@ -1287,6 +1376,7 @@ CraterStatus crater_dt_reg_save(const CraterDecisionTreeRegressor *m,
     }
     crater_writer_begin_model(w, CRATER_MODEL_DT_REG);
     crater_write_u64(w, (uint64_t)m->n_features);
+    crater_write_f64_array(w, m->feature_importances, m->n_features);
     write_tree_nodes(w, m->nodes, m->n_nodes);
     return crater_writer_finish_model(w);
 }
@@ -1302,7 +1392,14 @@ CraterStatus crater_dt_reg_load(CraterDecisionTreeRegressor *m,
     }
     crater_dt_reg_destroy(m);
     m->n_features = (size_t)crater_read_u64(r);
-    st = read_tree_nodes(r, &m->nodes, &m->n_nodes);
+    size_t n_imp = 0u;
+    st = crater_read_f64_array_alloc(r, &m->feature_importances, &n_imp);
+    if (st == CRATER_OK && n_imp != m->n_features) {
+        st = CRATER_ERR_FORMAT;
+    }
+    if (st == CRATER_OK) {
+        st = read_tree_nodes(r, &m->nodes, &m->n_nodes);
+    }
     if (st != CRATER_OK) {
         crater_dt_reg_destroy(m);
         return st;

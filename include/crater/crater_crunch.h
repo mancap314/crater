@@ -368,6 +368,154 @@ static inline CraterStatus crater_crunch_extract_target_f64(
     return CRATER_ERR_UNSUPPORTED;
 }
 
+/* =========================================================================
+ * Zero-Copy Direct Fit Wrappers for Trees, Forests, HistGBDT & Scalers
+ *   Available automatically whenever the corresponding crater header is included.
+ * ========================================================================= */
+#ifdef CRATER_GBDT_H
+static inline CraterStatus crater_crunch_hist_gbdt_clf_fit(
+    CraterHistGBDTClassifier *m, const CrTable *tbl,
+    const char *const *feature_cols, size_t n_features,
+    const char *target_col) {
+    CraterCrunchColumnar cv;
+    CraterStatus st =
+        crater_crunch_columnar_f64_init(&cv, tbl, feature_cols, n_features);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    const int64_t *y_ptr = NULL;
+    size_t y_len = 0u;
+    st = crater_crunch_i64_view(tbl, target_col, &y_ptr, NULL, &y_len);
+    if (st == CRATER_OK && y_len == tbl->n_rows) {
+        st = crater_hist_gbdt_clf_fit_columnar(m, &cv.view, y_ptr);
+    } else {
+        int64_t *y_tmp = (int64_t *)malloc(tbl->n_rows * sizeof(int64_t));
+        if (!y_tmp) {
+            st = CRATER_ERR_OOM;
+        } else {
+            st = crater_crunch_extract_target_i64(tbl, target_col, y_tmp);
+            if (st == CRATER_OK) {
+                st = crater_hist_gbdt_clf_fit_columnar(m, &cv.view, y_tmp);
+            }
+            free(y_tmp);
+        }
+    }
+    crater_crunch_columnar_f64_destroy(&cv);
+    return st;
+}
+
+static inline CraterStatus crater_crunch_hist_gbdt_reg_fit(
+    CraterHistGBDTRegressor *m, const CrTable *tbl,
+    const char *const *feature_cols, size_t n_features,
+    const char *target_col) {
+    CraterCrunchColumnar cv;
+    CraterStatus st =
+        crater_crunch_columnar_f64_init(&cv, tbl, feature_cols, n_features);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    const double *y_ptr = NULL;
+    size_t y_len = 0u;
+    st = crater_crunch_f64_view(tbl, target_col, &y_ptr, NULL, &y_len);
+    if (st == CRATER_OK && y_len == tbl->n_rows) {
+        st = crater_hist_gbdt_reg_fit_columnar(m, &cv.view, y_ptr);
+    } else {
+        double *y_tmp = (double *)malloc(tbl->n_rows * sizeof(double));
+        if (!y_tmp) {
+            st = CRATER_ERR_OOM;
+        } else {
+            st = crater_crunch_extract_target_f64(tbl, target_col, y_tmp);
+            if (st == CRATER_OK) {
+                st = crater_hist_gbdt_reg_fit_columnar(m, &cv.view, y_tmp);
+            }
+            free(y_tmp);
+        }
+    }
+    crater_crunch_columnar_f64_destroy(&cv);
+    return st;
+}
+#endif
+
+#ifdef CRATER_TREE_H
+static inline CraterStatus crater_crunch_rf_clf_fit(
+    CraterRandomForestClassifier *m, const CrTable *tbl,
+    const char *const *feature_cols, size_t n_features,
+    const char *target_col) {
+    CraterCrunchColumnar cv;
+    CraterStatus st =
+        crater_crunch_columnar_f64_init(&cv, tbl, feature_cols, n_features);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    const int64_t *y_ptr = NULL;
+    size_t y_len = 0u;
+    st = crater_crunch_i64_view(tbl, target_col, &y_ptr, NULL, &y_len);
+    if (st == CRATER_OK && y_len == tbl->n_rows) {
+        st = crater_rf_clf_fit_columnar(m, &cv.view, y_ptr);
+    } else {
+        int64_t *y_tmp = (int64_t *)malloc(tbl->n_rows * sizeof(int64_t));
+        if (!y_tmp) {
+            st = CRATER_ERR_OOM;
+        } else {
+            st = crater_crunch_extract_target_i64(tbl, target_col, y_tmp);
+            if (st == CRATER_OK) {
+                st = crater_rf_clf_fit_columnar(m, &cv.view, y_tmp);
+            }
+            free(y_tmp);
+        }
+    }
+    crater_crunch_columnar_f64_destroy(&cv);
+    return st;
+}
+
+static inline CraterStatus crater_crunch_rf_reg_fit(
+    CraterRandomForestRegressor *m, const CrTable *tbl,
+    const char *const *feature_cols, size_t n_features,
+    const char *target_col) {
+    CraterCrunchColumnar cv;
+    CraterStatus st =
+        crater_crunch_columnar_f64_init(&cv, tbl, feature_cols, n_features);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    const double *y_ptr = NULL;
+    size_t y_len = 0u;
+    st = crater_crunch_f64_view(tbl, target_col, &y_ptr, NULL, &y_len);
+    if (st == CRATER_OK && y_len == tbl->n_rows) {
+        st = crater_rf_reg_fit_columnar(m, &cv.view, y_ptr);
+    } else {
+        double *y_tmp = (double *)malloc(tbl->n_rows * sizeof(double));
+        if (!y_tmp) {
+            st = CRATER_ERR_OOM;
+        } else {
+            st = crater_crunch_extract_target_f64(tbl, target_col, y_tmp);
+            if (st == CRATER_OK) {
+                st = crater_rf_reg_fit_columnar(m, &cv.view, y_tmp);
+            }
+            free(y_tmp);
+        }
+    }
+    crater_crunch_columnar_f64_destroy(&cv);
+    return st;
+}
+#endif
+
+#ifdef CRATER_PREPROCESS_H
+static inline CraterStatus crater_crunch_standard_scaler_fit(
+    CraterStandardScaler *s, const CrTable *tbl,
+    const char *const *feature_cols, size_t n_features) {
+    CraterCrunchColumnar cv;
+    CraterStatus st =
+        crater_crunch_columnar_f64_init(&cv, tbl, feature_cols, n_features);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    st = crater_standard_scaler_fit_columnar(s, &cv.view);
+    crater_crunch_columnar_f64_destroy(&cv);
+    return st;
+}
+#endif
+
 #ifdef __cplusplus
 }
 #endif

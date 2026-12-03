@@ -100,10 +100,10 @@ A pure C11 classical machine learning library with dual math backend (zero-depen
 - [x] Verify portable non-native build (`CRATER_ENABLE_NATIVE_SIMD=OFF`) dispatches AVX2/FMA at runtime and passes all tests.
 
 ## Phase 10 (M2): Production HistGBDT, Direct Zero-Copy `crunch` Ingest & Model Inspection
-- [ ] Upgrade HistGBDT: native `NaN` missing-value optimal split routing (`default_left`), validation-based early stopping (`validation_fraction`, `n_iter_no_change`), `l1_regularization`, `colsample_bytree`, `subsample`, MAE/Quantile regression losses, and native Fisher categorical splits (`CR_TYPE_DICT`).
-- [ ] Add direct zero-copy `CraterColumnarView` fit entry points (`*_fit_columnar`) for CART, Random Forest, HistGBDT, and Scalers, wired into `crater_crunch.h`.
-- [ ] Add `feature_importances` (MDI) on CART/RF/HistGBDT, model-agnostic `crater_permutation_importance`, Random Forest `oob_score`, and Platt-scaling `crater_svc_predict_proba`.
-- [ ] Write Phase 10 unit & integration tests and verify under Release + ASan/UBSan.
+- [x] Upgrade HistGBDT: native `NaN` missing-value optimal split routing (`default_left`), validation-based early stopping (`validation_fraction`, `n_iter_no_change`), `l1_regularization`, `colsample_bytree`, `subsample`, MAE/Quantile regression losses, and native Fisher categorical splits (`CR_TYPE_DICT`).
+- [x] Add direct zero-copy `CraterColumnarView` fit entry points (`*_fit_columnar`) for CART, Random Forest, HistGBDT, and Scalers, wired into `crater_crunch.h`.
+- [x] Add `feature_importances` (MDI) on CART/RF/HistGBDT, model-agnostic `crater_permutation_importance`, Random Forest `oob_score`, and Platt-scaling `crater_svc_predict_proba`.
+- [x] Write Phase 10 unit & integration tests and verify under Release + ASan/UBSan.
 
 ## Phase 11 (M3): Sample/Class Weights, Full Serializable `CraterPipeline` & `GridSearchCV`
 - [ ] Add nullable `const double *sample_weight` parameter to `fit` functions across Linear/Ridge/Lasso/ElasticNet/Logistic, SVMs, CART, Random Forest, HistGBDT, k-Means, and weighted metrics, plus balanced `class_weight` support.

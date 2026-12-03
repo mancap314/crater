@@ -497,3 +497,76 @@ double crater_adjusted_rand_score(const int64_t *labels_true,
     }
     return (sum_comb_c - expected) / denom;
 }
+
+CraterStatus crater_permutation_importance(
+    const void *model, const CraterMatrixView *X, const void *y,
+    CraterScoreFn score_fn, void *user_ctx, size_t n_repeats, uint64_t seed,
+    double *importances_mean_out, double *importances_std_out) {
+    if (!model || !X || !X->data || !score_fn || !importances_mean_out ||
+        X->n_rows < 2u || X->n_cols == 0u) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_permutation_importance: invalid arguments");
+    }
+    if (n_repeats == 0u) {
+        n_repeats = 5u;
+    }
+    size_t n = X->n_rows, d = X->n_cols;
+    CraterMatrix X_work;
+    CraterStatus st = crater_matrix_clone(X, &X_work);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    double *orig_col = (double *)malloc(n * sizeof(double));
+    size_t *perm = (size_t *)malloc(n * sizeof(size_t));
+    double *drops = (double *)malloc(n_repeats * sizeof(double));
+    if (!orig_col || !perm || !drops) {
+        free(orig_col);
+        free(perm);
+        free(drops);
+        crater_matrix_destroy(&X_work);
+        return CRATER_ERR_OOM;
+    }
+
+    CraterMatrixView wv = crater_matrix_as_view(&X_work);
+    double baseline = score_fn(model, &wv, y, user_ctx);
+
+    CraterRng rng;
+    crater_rng_seed(&rng, seed);
+    for (size_t f = 0u; f < d; ++f) {
+        for (size_t i = 0u; i < n; ++i) {
+            orig_col[i] = X_work.data[i * X_work.stride + f];
+            perm[i] = i;
+        }
+        double sum = 0.0;
+        for (size_t rep = 0u; rep < n_repeats; ++rep) {
+            crater_rng_shuffle_size(&rng, perm, n);
+            for (size_t i = 0u; i < n; ++i) {
+                X_work.data[i * X_work.stride + f] = orig_col[perm[i]];
+            }
+            double sc = score_fn(model, &wv, y, user_ctx);
+            drops[rep] = baseline - sc;
+            sum += drops[rep];
+        }
+        /* Restore original column before moving to next feature */
+        for (size_t i = 0u; i < n; ++i) {
+            X_work.data[i * X_work.stride + f] = orig_col[i];
+        }
+        double mean = sum / (double)n_repeats;
+        importances_mean_out[f] = mean;
+        if (importances_std_out) {
+            double v = 0.0;
+            for (size_t rep = 0u; rep < n_repeats; ++rep) {
+                double diff = drops[rep] - mean;
+                v += diff * diff;
+            }
+            importances_std_out[f] = sqrt(v / (double)n_repeats);
+        }
+    }
+
+    free(orig_col);
+    free(perm);
+    free(drops);
+    crater_matrix_destroy(&X_work);
+    return CRATER_OK;
+}

@@ -60,6 +60,18 @@ double crater_silhouette_score(const CraterMatrixView *X, const int64_t *labels)
 double crater_adjusted_rand_score(const int64_t *labels_true,
                                   const int64_t *labels_pred, size_t n);
 
+/* --- Model-Agnostic Permutation Feature Importance ---
+ * Evaluates baseline_score - mean(permuted_score) across n_repeats shuffles
+ * of each column of X. Higher score_fn values must mean better performance.
+ */
+typedef double (*CraterScoreFn)(const void *model, const CraterMatrixView *X,
+                                const void *y, void *user_ctx);
+
+CraterStatus crater_permutation_importance(
+    const void *model, const CraterMatrixView *X, const void *y,
+    CraterScoreFn score_fn, void *user_ctx, size_t n_repeats, uint64_t seed,
+    double *importances_mean_out, double *importances_std_out);
+
 #ifdef __cplusplus
 }
 #endif

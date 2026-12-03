@@ -30,6 +30,8 @@ void crater_standard_scaler_init(CraterStandardScaler *s, bool with_mean,
 void crater_standard_scaler_destroy(CraterStandardScaler *s);
 CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
                                         const CraterMatrixView *X);
+CraterStatus crater_standard_scaler_fit_columnar(CraterStandardScaler *s,
+                                                 const CraterColumnarView *X);
 CraterStatus crater_standard_scaler_transform(const CraterStandardScaler *s,
                                               const CraterMatrixView *X,
                                               CraterMatrix *X_out);
@@ -63,6 +65,8 @@ void crater_minmax_scaler_init(CraterMinMaxScaler *s, double feature_min,
 void crater_minmax_scaler_destroy(CraterMinMaxScaler *s);
 CraterStatus crater_minmax_scaler_fit(CraterMinMaxScaler *s,
                                       const CraterMatrixView *X);
+CraterStatus crater_minmax_scaler_fit_columnar(CraterMinMaxScaler *s,
+                                               const CraterColumnarView *X);
 CraterStatus crater_minmax_scaler_transform(const CraterMinMaxScaler *s,
                                             const CraterMatrixView *X,
                                             CraterMatrix *X_out);

@@ -273,8 +273,14 @@ int main(int argc, char **argv) {
         CraterMatrixView V = crater_matrix_view_make(X, 10000u, 20u, 20u);
         int64_t *pred = (int64_t *)malloc(10000u * sizeof(int64_t));
         BENCH_RUN(runs, {
-            CraterRFParams rp = {50u, CRATER_CRITERION_GINI, 10u, 2u, 1u, 0u,
-                                 true, 42u};
+            CraterRFParams rp = {.n_estimators = 50u,
+                                 .criterion = CRATER_CRITERION_GINI,
+                                 .max_depth = 10u,
+                                 .min_samples_split = 2u,
+                                 .min_samples_leaf = 1u,
+                                 .max_features = 0u,
+                                 .bootstrap = true,
+                                 .seed = 42u};
             CraterRandomForestClassifier m;
             crater_rf_clf_init(&m, rp);
             crater_rf_clf_fit(&m, &V, y);

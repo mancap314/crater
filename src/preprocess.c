@@ -303,6 +303,68 @@ CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
     return CRATER_OK;
 }
 
+CraterStatus crater_standard_scaler_fit_columnar(CraterStandardScaler *s,
+                                                 const CraterColumnarView *X) {
+    if (!s || !X || !X->cols || X->n_rows == 0u || X->n_cols == 0u) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_standard_scaler_fit_columnar: invalid arg");
+    }
+    bool wm = s->with_mean, ws = s->with_std;
+    crater_standard_scaler_destroy(s);
+    s->with_mean = wm;
+    s->with_std = ws;
+    s->n_features = X->n_cols;
+    size_t n = X->n_rows, d = X->n_cols;
+    s->mean = (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN, d, sizeof(double));
+    s->var = (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN, d, sizeof(double));
+    s->scale = (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN, d, sizeof(double));
+    if (!s->mean || !s->var || !s->scale) {
+        crater_standard_scaler_destroy(s);
+        return CRATER_ERR_OOM;
+    }
+    for (size_t f = 0u; f < d; ++f) {
+        const double *col = X->cols[f];
+        const uint64_t *bm = X->validities ? X->validities[f] : NULL;
+        double sum = 0.0;
+        size_t cnt = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            if (bm && !crater_bitmap_is_valid(bm, i)) {
+                continue;
+            }
+            double v = col[i];
+            if (!isnan(v)) {
+                sum += v;
+                cnt++;
+            }
+        }
+        if (cnt == 0u) {
+            s->mean[f] = 0.0;
+            s->var[f] = 0.0;
+            s->scale[f] = 1.0;
+            continue;
+        }
+        double mean = sum / (double)cnt;
+        s->mean[f] = mean;
+        double vsum = 0.0;
+        for (size_t i = 0u; i < n; ++i) {
+            if (bm && !crater_bitmap_is_valid(bm, i)) {
+                continue;
+            }
+            double v = col[i];
+            if (!isnan(v)) {
+                double diff = v - mean;
+                vsum += diff * diff;
+            }
+        }
+        s->var[f] = vsum / (double)cnt;
+        double st = sqrt(s->var[f]);
+        s->scale[f] = (st <= 10.0 * DBL_EPSILON) ? 1.0 : st;
+    }
+    s->fitted = true;
+    return CRATER_OK;
+}
+
 typedef struct AffineScaleCtx {
     const CraterMatrixView *X;
     CraterMatrix *X_out;
@@ -533,6 +595,69 @@ CraterStatus crater_minmax_scaler_fit(CraterMinMaxScaler *s,
         }
         s->scale[j] = frange / drange;
         s->min_offset[j] = fmin - s->data_min[j] * s->scale[j];
+    }
+    s->fitted = true;
+    return CRATER_OK;
+}
+
+CraterStatus crater_minmax_scaler_fit_columnar(CraterMinMaxScaler *s,
+                                               const CraterColumnarView *X) {
+    if (!s || !X || !X->cols || X->n_rows == 0u || X->n_cols == 0u) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_minmax_scaler_fit_columnar: invalid arg");
+    }
+    double fmin = s->feature_min, fmax = s->feature_max;
+    crater_minmax_scaler_destroy(s);
+    s->feature_min = fmin;
+    s->feature_max = fmax;
+    size_t n = X->n_rows, d = X->n_cols;
+    s->n_features = d;
+    s->data_min =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, d * sizeof(double));
+    s->data_max =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, d * sizeof(double));
+    s->scale =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, d * sizeof(double));
+    s->min_offset =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, d * sizeof(double));
+    if (!s->data_min || !s->data_max || !s->scale || !s->min_offset) {
+        crater_minmax_scaler_destroy(s);
+        return CRATER_ERR_OOM;
+    }
+    double frange = fmax - fmin;
+    for (size_t f = 0u; f < d; ++f) {
+        const double *col = X->cols[f];
+        const uint64_t *bm = X->validities ? X->validities[f] : NULL;
+        double mn = DBL_MAX, mx = -DBL_MAX;
+        bool any = false;
+        for (size_t i = 0u; i < n; ++i) {
+            if (bm && !crater_bitmap_is_valid(bm, i)) {
+                continue;
+            }
+            double v = col[i];
+            if (!isnan(v)) {
+                if (v < mn) {
+                    mn = v;
+                }
+                if (v > mx) {
+                    mx = v;
+                }
+                any = true;
+            }
+        }
+        if (!any) {
+            mn = 0.0;
+            mx = 0.0;
+        }
+        s->data_min[f] = mn;
+        s->data_max[f] = mx;
+        double drange = mx - mn;
+        if (drange <= 10.0 * DBL_EPSILON) {
+            drange = 1.0;
+        }
+        s->scale[f] = frange / drange;
+        s->min_offset[f] = fmin - mn * s->scale[f];
     }
     s->fitted = true;
     return CRATER_OK;

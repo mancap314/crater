@@ -631,6 +631,12 @@ void crater_svc_init(CraterSVC *m, double C, CraterKernelType kernel,
     m->cache_mb = 64u;
 }
 
+void crater_svc_set_probability(CraterSVC *m, bool enable) {
+    if (m) {
+        m->probability = enable;
+    }
+}
+
 void crater_svc_destroy(CraterSVC *m) {
     if (!m) {
         return;
@@ -643,7 +649,222 @@ void crater_svc_destroy(CraterSVC *m) {
         free(m->models);
     }
     crater_aligned_free(m->classes);
+    crater_aligned_free(m->platt_a);
+    crater_aligned_free(m->platt_b);
     memset(m, 0, sizeof(*m));
+}
+
+/*
+ * Lin, Lin & Weng (2007) improved Platt sigmoid calibration:
+ *   P(y = +1 | f) = 1 / (1 + exp(A * f + B))
+ */
+static void platt_sigmoid_train(size_t n, const double *dec_values,
+                                const double *y_pm1, double *A_out,
+                                double *B_out) {
+    double prior1 = 0.0, prior0 = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        if (y_pm1[i] > 0.0) {
+            prior1 += 1.0;
+        } else {
+            prior0 += 1.0;
+        }
+    }
+    double hi_target = (prior1 + 1.0) / (prior1 + 2.0);
+    double lo_target = 1.0 / (prior0 + 2.0);
+    double A = 0.0;
+    double B = log((prior0 + 1.0) / (prior1 + 1.0));
+    double fval = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        double ti = (y_pm1[i] > 0.0) ? hi_target : lo_target;
+        double fApB = dec_values[i] * A + B;
+        if (fApB >= 0.0) {
+            fval += ti * fApB + log1p(exp(-fApB));
+        } else {
+            fval += (ti - 1.0) * fApB + log1p(exp(fApB));
+        }
+    }
+    const double sigma = 1e-12;
+    const double min_step = 1e-10;
+    for (int iter = 0; iter < 100; ++iter) {
+        double h11 = sigma, h22 = sigma, h21 = 0.0;
+        double g1 = 0.0, g2 = 0.0;
+        for (size_t i = 0u; i < n; ++i) {
+            double ti = (y_pm1[i] > 0.0) ? hi_target : lo_target;
+            double fApB = dec_values[i] * A + B;
+            double p, q;
+            if (fApB >= 0.0) {
+                double e = exp(-fApB);
+                p = e / (1.0 + e);
+                q = 1.0 / (1.0 + e);
+            } else {
+                double e = exp(fApB);
+                p = 1.0 / (1.0 + e);
+                q = e / (1.0 + e);
+            }
+            double d2 = p * q;
+            h11 += dec_values[i] * dec_values[i] * d2;
+            h22 += d2;
+            h21 += dec_values[i] * d2;
+            double d1 = ti - p;
+            g1 += dec_values[i] * d1;
+            g2 += d1;
+        }
+        if (fabs(g1) < 1e-5 && fabs(g2) < 1e-5) {
+            break;
+        }
+        double det = h11 * h22 - h21 * h21;
+        if (fabs(det) < 1e-30) {
+            break;
+        }
+        double dA = -(h22 * g1 - h21 * g2) / det;
+        double dB = -(-h21 * g1 + h11 * g2) / det;
+        double gd = g1 * dA + g2 * dB;
+        double stepsize = 1.0;
+        while (stepsize >= min_step) {
+            double newA = A + stepsize * dA;
+            double newB = B + stepsize * dB;
+            double newf = 0.0;
+            for (size_t i = 0u; i < n; ++i) {
+                double ti = (y_pm1[i] > 0.0) ? hi_target : lo_target;
+                double fApB = dec_values[i] * newA + newB;
+                if (fApB >= 0.0) {
+                    newf += ti * fApB + log1p(exp(-fApB));
+                } else {
+                    newf += (ti - 1.0) * fApB + log1p(exp(fApB));
+                }
+            }
+            if (newf < fval + 1e-4 * stepsize * gd) {
+                A = newA;
+                B = newB;
+                fval = newf;
+                break;
+            }
+            stepsize *= 0.5;
+        }
+        if (stepsize < min_step) {
+            break;
+        }
+    }
+    *A_out = A;
+    *B_out = B;
+}
+
+static inline double platt_sigmoid_predict(double f, double A, double B) {
+    double fApB = f * A + B;
+    if (fApB >= 0.0) {
+        double e = exp(-fApB);
+        return e / (1.0 + e);
+    }
+    return 1.0 / (1.0 + exp(fApB));
+}
+
+static CraterStatus fit_binary_svc_subproblem(
+    const CraterMatrixView *X_sub, const double *y_pm1, double C,
+    CraterKernelType kt, double gamma, double coef0, int degree, double tol,
+    size_t max_iter, size_t cache_mb, CraterBinarySvmModel *out_model);
+
+static CraterStatus fit_binary_platt_cv(
+    const CraterMatrixView *X_sub, const double *y_pm1, double C,
+    CraterKernelType kt, double gamma, double coef0, int degree, double tol,
+    size_t max_iter, size_t cache_mb, double *A_out, double *B_out) {
+    size_t n = X_sub->n_rows, d = X_sub->n_cols;
+    size_t n_folds = n >= 6u ? 3u : 2u;
+    if (n < 4u) {
+        *A_out = -1.0;
+        *B_out = 0.0;
+        return CRATER_OK;
+    }
+    double *oof = (double *)calloc(n, sizeof(double));
+    size_t *fold_id = (size_t *)malloc(n * sizeof(size_t));
+    if (!oof || !fold_id) {
+        free(oof);
+        free(fold_id);
+        return CRATER_ERR_OOM;
+    }
+    /* Stratified round-robin fold assignment */
+    size_t p_cnt = 0u, n_cnt = 0u;
+    for (size_t i = 0u; i < n; ++i) {
+        if (y_pm1[i] > 0.0) {
+            fold_id[i] = (p_cnt++) % n_folds;
+        } else {
+            fold_id[i] = (n_cnt++) % n_folds;
+        }
+    }
+
+    CraterStatus st = CRATER_OK;
+    for (size_t fold = 0u; fold < n_folds && st == CRATER_OK; ++fold) {
+        size_t n_tr = 0u, n_va = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            if (fold_id[i] == fold) {
+                n_va++;
+            } else {
+                n_tr++;
+            }
+        }
+        if (n_tr < 2u || n_va == 0u) {
+            continue;
+        }
+        CraterMatrix X_tr, X_va;
+        st = crater_matrix_init(&X_tr, n_tr, d);
+        if (st == CRATER_OK) {
+            st = crater_matrix_init(&X_va, n_va, d);
+        }
+        double *y_tr = (double *)malloc(n_tr * sizeof(double));
+        double *va_scores = (double *)malloc(n_va * sizeof(double));
+        if (st != CRATER_OK || !y_tr || !va_scores) {
+            free(y_tr);
+            free(va_scores);
+            crater_matrix_destroy(&X_tr);
+            crater_matrix_destroy(&X_va);
+            st = CRATER_ERR_OOM;
+            break;
+        }
+        size_t pt = 0u, pv = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            if (fold_id[i] == fold) {
+                memcpy(X_va.data + pv * d, X_sub->data + i * X_sub->stride,
+                       d * sizeof(double));
+                pv++;
+            } else {
+                memcpy(X_tr.data + pt * d, X_sub->data + i * X_sub->stride,
+                       d * sizeof(double));
+                y_tr[pt] = y_pm1[i];
+                pt++;
+            }
+        }
+        CraterBinarySvmModel fm;
+        memset(&fm, 0, sizeof(fm));
+        CraterMatrixView trv = crater_matrix_as_view(&X_tr);
+        CraterMatrixView vav = crater_matrix_as_view(&X_va);
+        st = fit_binary_svc_subproblem(&trv, y_tr, C, kt, gamma, coef0, degree,
+                                       tol, max_iter, cache_mb, &fm);
+        if (st == CRATER_OK) {
+            st = svm_eval_scores(&vav, fm.sv, fm.dual_coef, fm.n_sv,
+                                 fm.intercept, kt, gamma, coef0, degree,
+                                 va_scores);
+            if (st == CRATER_OK) {
+                pv = 0u;
+                for (size_t i = 0u; i < n; ++i) {
+                    if (fold_id[i] == fold) {
+                        oof[i] = va_scores[pv++];
+                    }
+                }
+            }
+        }
+        crater_aligned_free(fm.sv);
+        crater_aligned_free(fm.dual_coef);
+        free(y_tr);
+        free(va_scores);
+        crater_matrix_destroy(&X_tr);
+        crater_matrix_destroy(&X_va);
+    }
+
+    if (st == CRATER_OK) {
+        platt_sigmoid_train(n, oof, y_pm1, A_out, B_out);
+    }
+    free(oof);
+    free(fold_id);
+    return st;
 }
 
 static CraterStatus fit_binary_svc_subproblem(
@@ -724,6 +945,7 @@ CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
     CraterKernelType kt = m->kernel;
     int degree = m->degree;
     size_t max_iter = m->max_iter, cache_mb = m->cache_mb;
+    bool prob = m->probability;
     crater_svc_destroy(m);
     m->C = C;
     m->kernel = kt;
@@ -733,6 +955,7 @@ CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
     m->tol = tol;
     m->max_iter = max_iter;
     m->cache_mb = cache_mb > 0u ? cache_mb : 64u;
+    m->probability = prob;
     m->gamma_eff = gamma > 0.0 ? gamma : compute_gamma_scale(X);
 
     CraterLabelEncoder le;
@@ -751,7 +974,13 @@ CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
                                                  k * sizeof(int64_t));
     m->models = (CraterBinarySvmModel *)calloc(n_models,
                                                sizeof(CraterBinarySvmModel));
-    if (!m->classes || !m->models) {
+    if (prob) {
+        m->platt_a = (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN,
+                                                     n_models, sizeof(double));
+        m->platt_b = (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN,
+                                                     n_models, sizeof(double));
+    }
+    if (!m->classes || !m->models || (prob && (!m->platt_a || !m->platt_b))) {
         crater_label_encoder_destroy(&le);
         crater_svc_destroy(m);
         return CRATER_ERR_OOM;
@@ -772,6 +1001,11 @@ CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
         st = fit_binary_svc_subproblem(X, y_pm1, C, kt, m->gamma_eff, coef0,
                                        degree, tol, max_iter, m->cache_mb,
                                        &m->models[0]);
+        if (st == CRATER_OK && prob) {
+            st = fit_binary_platt_cv(X, y_pm1, C, kt, m->gamma_eff, coef0,
+                                     degree, tol, max_iter, m->cache_mb,
+                                     &m->platt_a[0], &m->platt_b[0]);
+        }
         free(y_pm1);
     } else {
         /* One-vs-One pairs (a < b): class a -> +1, class b -> -1 */
@@ -805,7 +1039,14 @@ CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
                 CraterMatrixView Xsv = crater_matrix_as_view(&X_sub);
                 st = fit_binary_svc_subproblem(
                     &Xsv, y_pm1, C, kt, m->gamma_eff, coef0, degree, tol,
-                    max_iter, m->cache_mb, &m->models[m_idx++]);
+                    max_iter, m->cache_mb, &m->models[m_idx]);
+                if (st == CRATER_OK && prob) {
+                    st = fit_binary_platt_cv(
+                        &Xsv, y_pm1, C, kt, m->gamma_eff, coef0, degree, tol,
+                        max_iter, m->cache_mb, &m->platt_a[m_idx],
+                        &m->platt_b[m_idx]);
+                }
+                m_idx++;
                 free(y_pm1);
                 crater_matrix_destroy(&X_sub);
             }
@@ -859,6 +1100,132 @@ CraterStatus crater_svc_decision_function(const CraterSVC *m,
     }
     free(tmp);
     return CRATER_OK;
+}
+
+/* Wu, Lin & Weng (2004) multiclass pairwise probability coupling */
+static void multiclass_probability(size_t k, const double *r, double *p) {
+    double *Q = (double *)calloc(k * k, sizeof(double));
+    double *Qp = (double *)calloc(k, sizeof(double));
+    if (!Q || !Qp) {
+        free(Q);
+        free(Qp);
+        for (size_t i = 0u; i < k; ++i) {
+            p[i] = 1.0 / (double)k;
+        }
+        return;
+    }
+    for (size_t t = 0u; t < k; ++t) {
+        p[t] = 1.0 / (double)k;
+        Q[t * k + t] = 0.0;
+        for (size_t j = 0u; j < t; ++j) {
+            Q[t * k + t] += r[j * k + t] * r[j * k + t];
+            Q[t * k + j] = Q[j * k + t];
+        }
+        for (size_t j = t + 1u; j < k; ++j) {
+            Q[t * k + t] += r[j * k + t] * r[j * k + t];
+            Q[t * k + j] = -r[j * k + t] * r[t * k + j];
+        }
+    }
+    double eps = 0.005 / (double)k;
+    for (int iter = 0; iter < 100; ++iter) {
+        double pQp = 0.0;
+        for (size_t t = 0u; t < k; ++t) {
+            Qp[t] = 0.0;
+            for (size_t j = 0u; j < k; ++j) {
+                Qp[t] += Q[t * k + j] * p[j];
+            }
+            pQp += p[t] * Qp[t];
+        }
+        double max_error = 0.0;
+        for (size_t t = 0u; t < k; ++t) {
+            double err = fabs(Qp[t] - pQp);
+            if (err > max_error) {
+                max_error = err;
+            }
+        }
+        if (max_error < eps) {
+            break;
+        }
+        for (size_t t = 0u; t < k; ++t) {
+            double diff = (-Qp[t] + pQp) / (Q[t * k + t] + 1e-15);
+            p[t] += diff;
+            pQp = (pQp + diff * (diff * Q[t * k + t] + 2.0 * Qp[t])) /
+                  ((1.0 + diff) * (1.0 + diff));
+            for (size_t j = 0u; j < k; ++j) {
+                Qp[j] = (Qp[j] + diff * Q[t * k + j]) / (1.0 + diff);
+                p[j] /= (1.0 + diff);
+            }
+        }
+    }
+    free(Q);
+    free(Qp);
+}
+
+CraterStatus crater_svc_predict_proba(const CraterSVC *m,
+                                      const CraterMatrixView *X,
+                                      double *proba_out) {
+    if (!m || !X || !X->data || !proba_out) {
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_svc_predict_proba: invalid arg");
+    }
+    if (!m->fitted) {
+        return crater_set_last_error(CRATER_ERR_NOT_FITTED,
+                                     "crater_svc_predict_proba: not fitted");
+    }
+    if (!m->probability || !m->platt_a || !m->platt_b) {
+        return crater_set_last_error(
+            CRATER_ERR_UNSUPPORTED,
+            "crater_svc_predict_proba: call crater_svc_set_probability(m, true) before fit");
+    }
+    if (X->n_cols != m->n_features) {
+        return CRATER_ERR_SHAPE;
+    }
+    size_t n = X->n_rows, k = m->n_classes;
+    double *scores = (double *)malloc(n * m->n_models * sizeof(double));
+    if (!scores) {
+        return CRATER_ERR_OOM;
+    }
+    CraterStatus st = crater_svc_decision_function(m, X, scores);
+    if (st == CRATER_OK) {
+        if (k == 2u) {
+            double A = m->platt_a[0], B = m->platt_b[0];
+            for (size_t i = 0u; i < n; ++i) {
+                double p1 = platt_sigmoid_predict(scores[i], A, B);
+                proba_out[i * 2u + 0u] = 1.0 - p1;
+                proba_out[i * 2u + 1u] = p1;
+            }
+        } else {
+            double *r = (double *)calloc(k * k, sizeof(double));
+            if (!r) {
+                free(scores);
+                return CRATER_ERR_OOM;
+            }
+            for (size_t i = 0u; i < n; ++i) {
+                size_t mi = 0u;
+                for (size_t a = 0u; a < k; ++a) {
+                    r[a * k + a] = 0.0;
+                    for (size_t b = a + 1u; b < k; ++b) {
+                        double p = platt_sigmoid_predict(
+                            scores[i * m->n_models + mi], m->platt_a[mi],
+                            m->platt_b[mi]);
+                        if (p < 1e-7) {
+                            p = 1e-7;
+                        }
+                        if (p > 1.0 - 1e-7) {
+                            p = 1.0 - 1e-7;
+                        }
+                        r[a * k + b] = p;
+                        r[b * k + a] = 1.0 - p;
+                        mi++;
+                    }
+                }
+                multiclass_probability(k, r, proba_out + i * k);
+            }
+            free(r);
+        }
+    }
+    free(scores);
+    return st;
 }
 
 CraterStatus crater_svc_predict(const CraterSVC *m, const CraterMatrixView *X,
@@ -928,6 +1295,11 @@ CraterStatus crater_svc_save(const CraterSVC *m, CraterWriter *w) {
     crater_write_u64(w, (uint64_t)m->n_features);
     crater_write_i64_array(w, m->classes, m->n_classes);
     crater_write_u64(w, (uint64_t)m->n_models);
+    crater_write_u8(w, m->probability ? 1u : 0u);
+    if (m->probability) {
+        crater_write_f64_array(w, m->platt_a, m->n_models);
+        crater_write_f64_array(w, m->platt_b, m->n_models);
+    }
     for (size_t i = 0u; i < m->n_models; ++i) {
         crater_write_f64(w, m->models[i].intercept);
         crater_write_f64_array(w, m->models[i].dual_coef, m->models[i].n_sv);
@@ -961,6 +1333,18 @@ CraterStatus crater_svc_load(CraterSVC *m, CraterReader *r) {
         return st;
     }
     m->n_models = (size_t)crater_read_u64(r);
+    m->probability = crater_read_u8(r) != 0u;
+    if (m->probability) {
+        size_t na = 0u, nb = 0u;
+        st = crater_read_f64_array_alloc(r, &m->platt_a, &na);
+        if (st == CRATER_OK) {
+            st = crater_read_f64_array_alloc(r, &m->platt_b, &nb);
+        }
+        if (st != CRATER_OK || na != m->n_models || nb != m->n_models) {
+            crater_svc_destroy(m);
+            return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
+        }
+    }
     m->models = (CraterBinarySvmModel *)calloc(m->n_models,
                                                sizeof(CraterBinarySvmModel));
     if (!m->models) {
