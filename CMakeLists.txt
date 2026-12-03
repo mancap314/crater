@@ -36,6 +36,10 @@ set(CRATER_SOURCES
     src/pca.c
     src/pipeline.c
     src/search.c
+    src/sparse.c
+    src/naive_bayes.c
+    src/dbscan.c
+    src/multioutput.c
 )
 
 add_library(crater STATIC ${CRATER_SOURCES})
@@ -106,7 +110,7 @@ endif()
 if(CRATER_BUILD_TESTS)
     enable_testing()
 
-    foreach(t IN ITEMS test_phase0 test_phase1 test_phase2 test_phase3 test_phase4 test_crunch_bridge test_phase10 test_phase11)
+    foreach(t IN ITEMS test_phase0 test_phase1 test_phase2 test_phase3 test_phase4 test_crunch_bridge test_phase10 test_phase11 test_phase12)
         add_executable(${t} tests/${t}.c)
         target_link_libraries(${t} PRIVATE crater)
         target_compile_options(${t} PRIVATE -Wall -Wextra -Werror)
@@ -124,6 +128,7 @@ if(CRATER_BUILD_TESTS)
     add_test(NAME phase5_crunch_bridge_pipeline COMMAND test_crunch_bridge)
     add_test(NAME phase10_gbdt_columnar_inspection COMMAND test_phase10)
     add_test(NAME phase11_weights_pipeline_search COMMAND test_phase11)
+    add_test(NAME phase12_sparse_nb_dbscan_tsvd_multioutput COMMAND test_phase12)
 endif()
 
 if(CRATER_BUILD_BENCHES)

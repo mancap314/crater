@@ -113,11 +113,11 @@ A pure C11 classical machine learning library with dual math backend (zero-depen
 - [x] Write Phase 11 unit tests and verify under Release + ASan/UBSan.
 
 ## Phase 12 (M4): Sparse CSR Support & Additional Classical Estimators
-- [ ] Implement `CraterCsrMatrix` (`include/crater/sparse.h`, `src/sparse.c`) with AVX2 sparse-dense BLAS and sparse fit/predict paths (Ridge, Lasso, ElasticNet, Logistic, LinearSVC/SVR, TruncatedSVD, sparse OneHotEncoder).
-- [ ] Implement `CraterGaussianNB` & `CraterMultinomialNB` (`include/crater/naive_bayes.h`, `src/naive_bayes.c`).
-- [ ] Implement `CraterDBSCAN` (`src/dbscan.c`) backed by KD-Tree radius queries.
-- [ ] Implement `CraterTruncatedSVD` (`include/crater/decomposition.h`, `src/pca.c`) and multi-output regression helpers.
-- [ ] Write Phase 12 unit tests and verify under Release + ASan/UBSan.
+- [x] Implement `CraterCsrMatrix` (`include/crater/sparse.h`, `src/sparse.c`) with AVX2 sparse-dense BLAS and sparse fit/predict paths (Ridge, Lasso, ElasticNet, Logistic, LinearSVC/SVR, TruncatedSVD, sparse OneHotEncoder).
+- [x] Implement `CraterGaussianNB` & `CraterMultinomialNB` (`include/crater/naive_bayes.h`, `src/naive_bayes.c`).
+- [x] Implement `CraterDBSCAN` (`src/dbscan.c`) backed by KD-Tree radius queries.
+- [x] Implement `CraterTruncatedSVD` (`include/crater/decomposition.h`, `src/pca.c`) and multi-output regression helpers.
+- [x] Write Phase 12 unit tests and verify under Release + ASan/UBSan.
 
 ## Phase 13 (M5): Hardening, Deserializer Fuzzing & Expanded Parity/Benchmarks
 - [ ] Write comprehensive edge-case & numerical torture test suite (`tests/test_edge_cases.c`).

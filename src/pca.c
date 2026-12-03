@@ -384,3 +384,515 @@ CraterStatus crater_pca_load(CraterPCA *m, CraterReader *r) {
     m->fitted = true;
     return CRATER_OK;
 }
+
+/* =========================================================================
+ * TruncatedSVD (Randomized SVD without centering; Dense & Sparse CSR)
+ * ========================================================================= */
+void crater_truncated_svd_init(CraterTruncatedSVD *m, size_t n_components,
+                               size_t n_iter, uint64_t seed) {
+    memset(m, 0, sizeof(*m));
+    m->n_components_req = n_components > 0u ? n_components : 2u;
+    m->n_iter = n_iter > 0u ? n_iter : 5u;
+    m->seed = seed;
+}
+
+void crater_truncated_svd_destroy(CraterTruncatedSVD *m) {
+    if (!m) {
+        return;
+    }
+    crater_aligned_free(m->components);
+    crater_aligned_free(m->singular_values);
+    crater_aligned_free(m->explained_variance);
+    crater_aligned_free(m->explained_variance_ratio);
+    memset(m, 0, sizeof(*m));
+}
+
+/* In-place Modified Gram-Schmidt orthonormalization of columns of Q (m x l) */
+static void tsvd_orthonormalize(double *Q, size_t m, size_t l) {
+    for (size_t c = 0u; c < l; ++c) {
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t prev = 0u; prev < c; ++prev) {
+                double dot = 0.0;
+                for (size_t i = 0u; i < m; ++i) {
+                    dot += Q[i * l + prev] * Q[i * l + c];
+                }
+                for (size_t i = 0u; i < m; ++i) {
+                    Q[i * l + c] -= dot * Q[i * l + prev];
+                }
+            }
+        }
+        double norm2 = 0.0;
+        for (size_t i = 0u; i < m; ++i) {
+            double v = Q[i * l + c];
+            norm2 += v * v;
+        }
+        if (norm2 > 1e-30) {
+            double inv = 1.0 / sqrt(norm2);
+            for (size_t i = 0u; i < m; ++i) {
+                Q[i * l + c] *= inv;
+            }
+        } else {
+            for (size_t i = 0u; i < m; ++i) {
+                Q[i * l + c] = 0.0;
+            }
+        }
+    }
+}
+
+static void tsvd_compute_explained_var(CraterTruncatedSVD *m, const double *U,
+                                       double total_var) {
+    size_t n = m->n_samples;
+    size_t k = m->n_components;
+    double inv_n = 1.0 / (double)n;
+    for (size_t c = 0u; c < k; ++c) {
+        double s = m->singular_values[c];
+        double sum = 0.0;
+        double sum2 = 0.0;
+        for (size_t i = 0u; i < n; ++i) {
+            double v = U[i * k + c] * s;
+            sum += v;
+            sum2 += v * v;
+        }
+        double mean = sum * inv_n;
+        double var = sum2 * inv_n - mean * mean;
+        if (var < 0.0) {
+            var = 0.0;
+        }
+        m->explained_variance[c] = var;
+        m->explained_variance_ratio[c] =
+            total_var > 0.0 ? (var / total_var) : 0.0;
+    }
+}
+
+CraterStatus crater_truncated_svd_fit(CraterTruncatedSVD *m,
+                                      const CraterMatrixView *X) {
+    if (!m || !X || !X->data || X->n_rows == 0u || X->n_cols == 0u) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_truncated_svd_fit: invalid X");
+    }
+    size_t n = X->n_rows;
+    size_t d = X->n_cols;
+    size_t min_nd = n < d ? n : d;
+    size_t req = m->n_components_req;
+    size_t n_iter = m->n_iter > 0u ? m->n_iter : 5u;
+    uint64_t seed = m->seed;
+    if (req == 0u || req > min_nd) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_truncated_svd_fit: n_components must be in [1, min(n, d)]");
+    }
+
+    for (size_t i = 0u; i < n; ++i) {
+        const double *row = X->data + i * X->stride;
+        for (size_t j = 0u; j < d; ++j) {
+            if (!isfinite(row[j])) {
+                return crater_set_last_error(
+                    CRATER_ERR_INVALID_ARG,
+                    "crater_truncated_svd_fit: non-finite X");
+            }
+        }
+    }
+
+    crater_truncated_svd_destroy(m);
+    crater_truncated_svd_init(m, req, n_iter, seed);
+    m->n_samples = n;
+    m->n_features = d;
+    m->n_components = req;
+    m->components = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                   req * d * sizeof(double));
+    m->singular_values =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, req * sizeof(double));
+    m->explained_variance =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, req * sizeof(double));
+    m->explained_variance_ratio =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, req * sizeof(double));
+    double *U = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               n * req * sizeof(double));
+    if (!m->components || !m->singular_values || !m->explained_variance ||
+        !m->explained_variance_ratio || !U) {
+        crater_aligned_free(U);
+        crater_truncated_svd_destroy(m);
+        return CRATER_ERR_OOM;
+    }
+
+    CraterStatus st = crater_rsvd(n, d, X->data, X->stride, req, 10u, n_iter,
+                                  seed, U, m->singular_values, m->components);
+    if (st != CRATER_OK) {
+        crater_aligned_free(U);
+        crater_truncated_svd_destroy(m);
+        return st;
+    }
+
+    for (size_t c = 0u; c < req; ++c) {
+        double *row = m->components + c * d;
+        size_t max_j = 0u;
+        double max_abs = fabs(row[0]);
+        for (size_t j = 1u; j < d; ++j) {
+            double av = fabs(row[j]);
+            if (av > max_abs) {
+                max_abs = av;
+                max_j = j;
+            }
+        }
+        if (row[max_j] < 0.0) {
+            crater_dscal(d, -1.0, row);
+            for (size_t i = 0u; i < n; ++i) {
+                U[i * req + c] = -U[i * req + c];
+            }
+        }
+    }
+
+    double total_var = 0.0;
+    double inv_n = 1.0 / (double)n;
+    for (size_t j = 0u; j < d; ++j) {
+        double s1 = 0.0, s2 = 0.0;
+        for (size_t i = 0u; i < n; ++i) {
+            double v = X->data[i * X->stride + j];
+            s1 += v;
+            s2 += v * v;
+        }
+        double mu = s1 * inv_n;
+        double vj = s2 * inv_n - mu * mu;
+        if (vj > 0.0) {
+            total_var += vj;
+        }
+    }
+
+    tsvd_compute_explained_var(m, U, total_var);
+    crater_aligned_free(U);
+    m->fitted = true;
+    return CRATER_OK;
+}
+
+CraterStatus crater_truncated_svd_fit_csr(CraterTruncatedSVD *m,
+                                          const CraterCsrMatrix *X) {
+    if (!m || !X) {
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_truncated_svd_fit_csr: NULL arg");
+    }
+    CraterStatus st = crater_csr_validate(X);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    size_t n = X->n_rows;
+    size_t d = X->n_cols;
+    size_t min_nd = n < d ? n : d;
+    size_t req = m->n_components_req;
+    size_t n_iter = m->n_iter > 0u ? m->n_iter : 5u;
+    uint64_t seed = m->seed;
+    if (req == 0u || req > min_nd) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_truncated_svd_fit_csr: n_components out of range");
+    }
+
+    crater_truncated_svd_destroy(m);
+    crater_truncated_svd_init(m, req, n_iter, seed);
+    m->n_samples = n;
+    m->n_features = d;
+    m->n_components = req;
+    m->components = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                   req * d * sizeof(double));
+    m->singular_values =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, req * sizeof(double));
+    m->explained_variance =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, req * sizeof(double));
+    m->explained_variance_ratio =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, req * sizeof(double));
+
+    size_t l = req + 10u;
+    if (l > min_nd) {
+        l = min_nd;
+    }
+    double *Omega = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                   d * l * sizeof(double));
+    double *Q = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               n * l * sizeof(double));
+    double *Z = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               d * l * sizeof(double));
+    double *B = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               l * d * sizeof(double));
+    double *U_b = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                 l * l * sizeof(double));
+    double *S_b = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                 l * sizeof(double));
+    double *Vt_b = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                  l * d * sizeof(double));
+    double *U = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               n * req * sizeof(double));
+    if (!m->components || !m->singular_values || !m->explained_variance ||
+        !m->explained_variance_ratio || !Omega || !Q || !Z || !B || !U_b ||
+        !S_b || !Vt_b || !U) {
+        crater_aligned_free(Omega);
+        crater_aligned_free(Q);
+        crater_aligned_free(Z);
+        crater_aligned_free(B);
+        crater_aligned_free(U_b);
+        crater_aligned_free(S_b);
+        crater_aligned_free(Vt_b);
+        crater_aligned_free(U);
+        crater_truncated_svd_destroy(m);
+        return CRATER_ERR_OOM;
+    }
+
+    CraterRng rng;
+    crater_rng_seed(&rng, seed ? seed : 42u);
+    for (size_t i = 0u; i < d * l; ++i) {
+        Omega[i] = crater_rng_normal(&rng);
+    }
+    crater_csr_dgemm_dense(X, Omega, l, Q);
+    tsvd_orthonormalize(Q, n, l);
+
+    for (size_t it = 0u; it < n_iter; ++it) {
+        crater_csr_dgemm_t_dense(X, Q, l, Z);
+        tsvd_orthonormalize(Z, d, l);
+        crater_csr_dgemm_dense(X, Z, l, Q);
+        tsvd_orthonormalize(Q, n, l);
+    }
+
+    crater_csr_dgemm_t_dense(X, Q, l, Z);
+    for (size_t j = 0u; j < d; ++j) {
+        for (size_t c = 0u; c < l; ++c) {
+            B[c * d + j] = Z[j * l + c];
+        }
+    }
+
+    st = crater_dgesvd_thin(l, d, B, d, U_b, S_b, Vt_b);
+    if (st != CRATER_OK) {
+        crater_aligned_free(Omega);
+        crater_aligned_free(Q);
+        crater_aligned_free(Z);
+        crater_aligned_free(B);
+        crater_aligned_free(U_b);
+        crater_aligned_free(S_b);
+        crater_aligned_free(Vt_b);
+        crater_aligned_free(U);
+        crater_truncated_svd_destroy(m);
+        return st;
+    }
+
+    memcpy(m->singular_values, S_b, req * sizeof(double));
+    memcpy(m->components, Vt_b, req * d * sizeof(double));
+    crater_dgemm(false, false, n, req, l, 1.0, Q, l, U_b, l, 0.0, U, req);
+
+    for (size_t c = 0u; c < req; ++c) {
+        double *row = m->components + c * d;
+        size_t max_j = 0u;
+        double max_abs = fabs(row[0]);
+        for (size_t j = 1u; j < d; ++j) {
+            double av = fabs(row[j]);
+            if (av > max_abs) {
+                max_abs = av;
+                max_j = j;
+            }
+        }
+        if (row[max_j] < 0.0) {
+            crater_dscal(d, -1.0, row);
+            for (size_t i = 0u; i < n; ++i) {
+                U[i * req + c] = -U[i * req + c];
+            }
+        }
+    }
+
+    double *col_s1 = (double *)calloc(d, sizeof(double));
+    double *col_s2 = (double *)calloc(d, sizeof(double));
+    double total_var = 0.0;
+    if (col_s1 && col_s2) {
+        crater_csr_col_sums(X, NULL, col_s1);
+        crater_csr_col_norms_sq(X, NULL, col_s2);
+        double inv_n = 1.0 / (double)n;
+        for (size_t j = 0u; j < d; ++j) {
+            double mu = col_s1[j] * inv_n;
+            double vj = col_s2[j] * inv_n - mu * mu;
+            if (vj > 0.0) {
+                total_var += vj;
+            }
+        }
+    }
+    free(col_s1);
+    free(col_s2);
+
+    tsvd_compute_explained_var(m, U, total_var);
+
+    crater_aligned_free(Omega);
+    crater_aligned_free(Q);
+    crater_aligned_free(Z);
+    crater_aligned_free(B);
+    crater_aligned_free(U_b);
+    crater_aligned_free(S_b);
+    crater_aligned_free(Vt_b);
+    crater_aligned_free(U);
+    m->fitted = true;
+    return CRATER_OK;
+}
+
+CraterStatus crater_truncated_svd_transform(const CraterTruncatedSVD *m,
+                                            const CraterMatrixView *X,
+                                            CraterMatrix *X_out) {
+    if (!m || !X || !X->data || !X_out) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    if (!m->fitted) {
+        return CRATER_ERR_NOT_FITTED;
+    }
+    if (X->n_cols != m->n_features) {
+        return CRATER_ERR_SHAPE;
+    }
+    CraterStatus st = crater_matrix_init(X_out, X->n_rows, m->n_components);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    crater_dgemm(false, true, X->n_rows, m->n_components, m->n_features, 1.0,
+                 X->data, X->stride, m->components, m->n_features, 0.0,
+                 X_out->data, X_out->stride);
+    return CRATER_OK;
+}
+
+CraterStatus crater_truncated_svd_transform_csr(const CraterTruncatedSVD *m,
+                                                const CraterCsrMatrix *X,
+                                                CraterMatrix *X_out) {
+    if (!m || !X || !X_out) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    if (!m->fitted) {
+        return CRATER_ERR_NOT_FITTED;
+    }
+    CraterStatus st = crater_csr_validate(X);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    if (X->n_cols != m->n_features) {
+        return CRATER_ERR_SHAPE;
+    }
+    size_t d = m->n_features;
+    size_t k = m->n_components;
+    double *Vt_T = (double *)malloc(d * k * sizeof(double));
+    if (!Vt_T) {
+        return CRATER_ERR_OOM;
+    }
+    for (size_t c = 0u; c < k; ++c) {
+        for (size_t j = 0u; j < d; ++j) {
+            Vt_T[j * k + c] = m->components[c * d + j];
+        }
+    }
+    st = crater_matrix_init(X_out, X->n_rows, k);
+    if (st != CRATER_OK) {
+        free(Vt_T);
+        return st;
+    }
+    if (X_out->stride == k) {
+        crater_csr_dgemm_dense(X, Vt_T, k, X_out->data);
+    } else {
+        double *tmp = (double *)malloc(X->n_rows * k * sizeof(double));
+        if (!tmp) {
+            free(Vt_T);
+            crater_matrix_destroy(X_out);
+            return CRATER_ERR_OOM;
+        }
+        crater_csr_dgemm_dense(X, Vt_T, k, tmp);
+        for (size_t i = 0u; i < X->n_rows; ++i) {
+            memcpy(X_out->data + i * X_out->stride, tmp + i * k,
+                   k * sizeof(double));
+        }
+        free(tmp);
+    }
+    free(Vt_T);
+    return CRATER_OK;
+}
+
+CraterStatus crater_truncated_svd_fit_transform(CraterTruncatedSVD *m,
+                                                const CraterMatrixView *X,
+                                                CraterMatrix *X_out) {
+    CraterStatus st = crater_truncated_svd_fit(m, X);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    return crater_truncated_svd_transform(m, X, X_out);
+}
+
+CraterStatus crater_truncated_svd_fit_transform_csr(CraterTruncatedSVD *m,
+                                                    const CraterCsrMatrix *X,
+                                                    CraterMatrix *X_out) {
+    CraterStatus st = crater_truncated_svd_fit_csr(m, X);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    return crater_truncated_svd_transform_csr(m, X, X_out);
+}
+
+CraterStatus crater_truncated_svd_inverse_transform(
+    const CraterTruncatedSVD *m, const CraterMatrixView *X_reduced,
+    CraterMatrix *X_out) {
+    if (!m || !X_reduced || !X_reduced->data || !X_out) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    if (!m->fitted) {
+        return CRATER_ERR_NOT_FITTED;
+    }
+    if (X_reduced->n_cols != m->n_components) {
+        return CRATER_ERR_SHAPE;
+    }
+    CraterStatus st =
+        crater_matrix_init(X_out, X_reduced->n_rows, m->n_features);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    crater_dgemm(false, false, X_reduced->n_rows, m->n_features,
+                 m->n_components, 1.0, X_reduced->data, X_reduced->stride,
+                 m->components, m->n_features, 0.0, X_out->data, X_out->stride);
+    return CRATER_OK;
+}
+
+CraterStatus crater_truncated_svd_save(const CraterTruncatedSVD *m,
+                                       CraterWriter *w) {
+    if (!m || !w || !m->fitted) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    crater_writer_begin_model(w, CRATER_MODEL_TRUNCATED_SVD);
+    crater_write_u64(w, (uint64_t)m->n_iter);
+    crater_write_u64(w, (uint64_t)m->n_samples);
+    crater_write_u64(w, (uint64_t)m->n_features);
+    crater_write_u64(w, (uint64_t)m->n_components);
+    crater_write_f64_array(w, m->components, m->n_components * m->n_features);
+    crater_write_f64_array(w, m->singular_values, m->n_components);
+    crater_write_f64_array(w, m->explained_variance, m->n_components);
+    crater_write_f64_array(w, m->explained_variance_ratio, m->n_components);
+    return crater_writer_finish_model(w);
+}
+
+CraterStatus crater_truncated_svd_load(CraterTruncatedSVD *m, CraterReader *r) {
+    if (!m || !r) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    CraterStatus st =
+        crater_reader_verify_model(r, CRATER_MODEL_TRUNCATED_SVD, NULL);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    crater_truncated_svd_destroy(m);
+    m->n_iter = (size_t)crater_read_u64(r);
+    m->n_samples = (size_t)crater_read_u64(r);
+    m->n_features = (size_t)crater_read_u64(r);
+    m->n_components = (size_t)crater_read_u64(r);
+    m->n_components_req = m->n_components;
+    size_t n1 = 0u, n2 = 0u, n3 = 0u, n4 = 0u;
+    st = crater_read_f64_array_alloc(r, &m->components, &n1);
+    if (st == CRATER_OK) {
+        st = crater_read_f64_array_alloc(r, &m->singular_values, &n2);
+    }
+    if (st == CRATER_OK) {
+        st = crater_read_f64_array_alloc(r, &m->explained_variance, &n3);
+    }
+    if (st == CRATER_OK) {
+        st = crater_read_f64_array_alloc(r, &m->explained_variance_ratio, &n4);
+    }
+    if (st != CRATER_OK || m->n_features == 0u || m->n_components == 0u ||
+        n1 != m->n_components * m->n_features || n2 != m->n_components ||
+        n3 != m->n_components || n4 != m->n_components) {
+        crater_truncated_svd_destroy(m);
+        return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
+    }
+    m->fitted = true;
+    return CRATER_OK;
+}

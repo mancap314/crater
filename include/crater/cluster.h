@@ -2,6 +2,7 @@
 #define CRATER_CLUSTER_H
 
 #include "crater/core.h"
+#include "crater/neighbors.h"
 #include "crater/serialize.h"
 
 #include <stdbool.h>
@@ -40,6 +41,31 @@ CraterStatus crater_kmeans_transform(const CraterKMeans *m,
                                      CraterMatrix *dist_out);
 CraterStatus crater_kmeans_save(const CraterKMeans *m, CraterWriter *w);
 CraterStatus crater_kmeans_load(CraterKMeans *m, CraterReader *r);
+
+/* =========================================================================
+ * DBSCAN (Density-Based Spatial Clustering of Applications with Noise)
+ * ========================================================================= */
+typedef struct CraterDBSCAN {
+    double eps;
+    double min_samples; /* >= 1.0 (sum of weights or sample count) */
+    CraterDistanceMetric metric;
+    size_t leaf_size;   /* KD-Tree leaf size (default 30) */
+    bool fitted;
+    size_t n_samples;
+    size_t n_features;
+    size_t n_clusters;
+    size_t n_core_samples;
+    int64_t *labels;        /* length n_samples (-1 = noise) */
+    uint32_t *core_indices; /* length n_core_samples */
+} CraterDBSCAN;
+
+void crater_dbscan_init(CraterDBSCAN *m, double eps, double min_samples,
+                        CraterDistanceMetric metric);
+void crater_dbscan_destroy(CraterDBSCAN *m);
+CraterStatus crater_dbscan_fit_predict(CraterDBSCAN *m,
+                                       const CraterMatrixView *X,
+                                       const double *sample_weight,
+                                       int64_t *labels_out);
 
 #ifdef __cplusplus
 }

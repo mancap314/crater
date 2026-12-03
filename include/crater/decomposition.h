@@ -3,6 +3,7 @@
 
 #include "crater/core.h"
 #include "crater/serialize.h"
+#include "crater/sparse.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -48,6 +49,49 @@ CraterStatus crater_pca_inverse_transform(const CraterPCA *m,
                                           CraterMatrix *X_out);
 CraterStatus crater_pca_save(const CraterPCA *m, CraterWriter *w);
 CraterStatus crater_pca_load(CraterPCA *m, CraterReader *r);
+
+/* =========================================================================
+ * TruncatedSVD (Randomized SVD without centering; Dense & Sparse CSR)
+ * ========================================================================= */
+typedef struct CraterTruncatedSVD {
+    size_t n_components_req;
+    size_t n_iter; /* power iterations (default 5) */
+    uint64_t seed;
+    bool fitted;
+    size_t n_samples;
+    size_t n_features;
+    size_t n_components;
+    double *components;               /* n_components x n_features */
+    double *singular_values;          /* length n_components */
+    double *explained_variance;       /* length n_components */
+    double *explained_variance_ratio; /* length n_components */
+} CraterTruncatedSVD;
+
+void crater_truncated_svd_init(CraterTruncatedSVD *m, size_t n_components,
+                               size_t n_iter, uint64_t seed);
+void crater_truncated_svd_destroy(CraterTruncatedSVD *m);
+CraterStatus crater_truncated_svd_fit(CraterTruncatedSVD *m,
+                                      const CraterMatrixView *X);
+CraterStatus crater_truncated_svd_fit_csr(CraterTruncatedSVD *m,
+                                          const CraterCsrMatrix *X);
+CraterStatus crater_truncated_svd_transform(const CraterTruncatedSVD *m,
+                                            const CraterMatrixView *X,
+                                            CraterMatrix *X_out);
+CraterStatus crater_truncated_svd_transform_csr(const CraterTruncatedSVD *m,
+                                                const CraterCsrMatrix *X,
+                                                CraterMatrix *X_out);
+CraterStatus crater_truncated_svd_fit_transform(CraterTruncatedSVD *m,
+                                                const CraterMatrixView *X,
+                                                CraterMatrix *X_out);
+CraterStatus crater_truncated_svd_fit_transform_csr(CraterTruncatedSVD *m,
+                                                    const CraterCsrMatrix *X,
+                                                    CraterMatrix *X_out);
+CraterStatus crater_truncated_svd_inverse_transform(
+    const CraterTruncatedSVD *m, const CraterMatrixView *X_reduced,
+    CraterMatrix *X_out);
+CraterStatus crater_truncated_svd_save(const CraterTruncatedSVD *m,
+                                       CraterWriter *w);
+CraterStatus crater_truncated_svd_load(CraterTruncatedSVD *m, CraterReader *r);
 
 #ifdef __cplusplus
 }
