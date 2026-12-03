@@ -463,7 +463,8 @@ CraterStatus crater_rf_clf_load(CraterRandomForestClassifier *m,
             st = CRATER_ERR_FORMAT;
         }
     }
-    if (st != CRATER_OK || m->params.n_estimators > 100000u) {
+    if (st != CRATER_OK || m->params.n_estimators > 100000u ||
+        m->params.n_estimators > (r->len - r->pos) / 24u) {
         crater_rf_clf_destroy(m);
         return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
     }
@@ -866,7 +867,8 @@ CraterStatus crater_rf_reg_load(CraterRandomForestRegressor *m,
     size_t n_imp = 0u;
     st = crater_read_f64_array_alloc(r, &m->feature_importances, &n_imp);
     if (st != CRATER_OK || n_imp != m->n_features ||
-        m->params.n_estimators > 100000u) {
+        m->params.n_estimators > 100000u ||
+        m->params.n_estimators > (r->len - r->pos) / 24u) {
         crater_rf_reg_destroy(m);
         return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
     }

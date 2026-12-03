@@ -1,5 +1,6 @@
 #include "crater/crater.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -375,6 +376,118 @@ int main(int argc, char **argv) {
             crater_pca_destroy(&m);
         });
         crater_aligned_free(X);
+        return 0;
+    }
+
+    if (strcmp(name, "gaussian_nb") == 0) {
+        snprintf(p1, sizeof(p1), "%s/clf_m5_X.bin", dir);
+        snprintf(p2, sizeof(p2), "%s/clf_m5_y.bin", dir);
+        double *X = read_f64(p1, &tmp);
+        int64_t *y = read_i64(p2, &tmp);
+        CraterMatrixView V = crater_matrix_view_make(X, 15000u, 32u, 32u);
+        int64_t *pred = (int64_t *)malloc(15000u * sizeof(int64_t));
+        BENCH_RUN(runs, {
+            CraterGaussianNB m;
+            crater_gaussian_nb_init(&m, 1e-9);
+            crater_gaussian_nb_fit(&m, &V, y, NULL);
+            crater_gaussian_nb_predict(&m, &V, pred);
+            crater_gaussian_nb_destroy(&m);
+        });
+        free(pred);
+        crater_aligned_free(X);
+        crater_aligned_free(y);
+        return 0;
+    }
+
+    if (strcmp(name, "dbscan") == 0) {
+        snprintf(p1, sizeof(p1), "%s/db_X.bin", dir);
+        double *X = read_f64(p1, &tmp);
+        CraterMatrixView V = crater_matrix_view_make(X, 5000u, 8u, 8u);
+        int64_t *lbl = (int64_t *)malloc(5000u * sizeof(int64_t));
+        BENCH_RUN(runs, {
+            CraterDBSCAN m;
+            crater_dbscan_init(&m, 1.8, 10.0, CRATER_DIST_EUCLIDEAN);
+            crater_dbscan_fit_predict(&m, &V, NULL, lbl);
+            crater_dbscan_destroy(&m);
+        });
+        free(lbl);
+        crater_aligned_free(X);
+        return 0;
+    }
+
+    if (strcmp(name, "ridge_csr") == 0 || strcmp(name, "logistic_csr") == 0 ||
+        strcmp(name, "mnb_csr") == 0 || strcmp(name, "tsvd_csr") == 0) {
+        snprintf(p1, sizeof(p1), "%s/csr_indptr.bin", dir);
+        snprintf(p2, sizeof(p2), "%s/csr_indices.bin", dir);
+        snprintf(p3, sizeof(p3), "%s/csr_data.bin", dir);
+        size_t n_indptr = 0u, nnz_i = 0u, nnz_d = 0u;
+        int64_t *ip64 = read_i64(p1, &n_indptr);
+        int64_t *idx64 = read_i64(p2, &nnz_i);
+        double *dat = read_f64(p3, &nnz_d);
+        size_t n = n_indptr - 1u;
+        size_t p = 500u;
+        CraterCsrMatrix S;
+        crater_csr_init(&S, n, p, nnz_d);
+        for (size_t i = 0u; i <= n; ++i) S.indptr[i] = (size_t)ip64[i];
+        for (size_t k = 0u; k < nnz_d; ++k) {
+            S.indices[k] = (uint32_t)idx64[k];
+            S.data[k] = dat[k];
+        }
+        crater_aligned_free(ip64);
+        crater_aligned_free(idx64);
+        crater_aligned_free(dat);
+
+        if (strcmp(name, "ridge_csr") == 0) {
+            snprintf(p1, sizeof(p1), "%s/csr_yreg.bin", dir);
+            double *y = read_f64(p1, &tmp);
+            double *pred = (double *)malloc(n * sizeof(double));
+            BENCH_RUN(runs, {
+                CraterRidge m;
+                crater_ridge_init(&m, 1.0, true);
+                crater_ridge_fit_csr(&m, &S, y, NULL);
+                crater_ridge_predict_csr(&m, &S, pred);
+                crater_ridge_destroy(&m);
+            });
+            free(pred);
+            crater_aligned_free(y);
+        } else if (strcmp(name, "logistic_csr") == 0) {
+            snprintf(p1, sizeof(p1), "%s/csr_ybin.bin", dir);
+            int64_t *y = read_i64(p1, &tmp);
+            int64_t *pred = (int64_t *)malloc(n * sizeof(int64_t));
+            BENCH_RUN(runs, {
+                CraterLogisticRegression m;
+                crater_logistic_init(&m, 1.0, true, 100u, 1e-4);
+                crater_logistic_fit_csr(&m, &S, y, NULL);
+                crater_logistic_predict_csr(&m, &S, pred);
+                crater_logistic_destroy(&m);
+            });
+            free(pred);
+            crater_aligned_free(y);
+        } else if (strcmp(name, "mnb_csr") == 0) {
+            snprintf(p1, sizeof(p1), "%s/csr_ybin.bin", dir);
+            int64_t *y = read_i64(p1, &tmp);
+            int64_t *pred = (int64_t *)malloc(n * sizeof(int64_t));
+            for (size_t k = 0u; k < S.nnz; ++k) S.data[k] = fabs(S.data[k]);
+            BENCH_RUN(runs, {
+                CraterMultinomialNB m;
+                crater_multinomial_nb_init(&m, 1.0, true);
+                crater_multinomial_nb_fit_csr(&m, &S, y, NULL);
+                crater_multinomial_nb_predict_csr(&m, &S, pred);
+                crater_multinomial_nb_destroy(&m);
+            });
+            free(pred);
+            crater_aligned_free(y);
+        } else {
+            BENCH_RUN(runs, {
+                CraterTruncatedSVD m;
+                CraterMatrix Z;
+                crater_truncated_svd_init(&m, 16u, 5u, 42u);
+                crater_truncated_svd_fit_transform_csr(&m, &S, &Z);
+                crater_matrix_destroy(&Z);
+                crater_truncated_svd_destroy(&m);
+            });
+        }
+        crater_csr_destroy(&S);
         return 0;
     }
 

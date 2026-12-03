@@ -407,8 +407,8 @@ void crater_truncated_svd_destroy(CraterTruncatedSVD *m) {
     memset(m, 0, sizeof(*m));
 }
 
-/* In-place Modified Gram-Schmidt orthonormalization of columns of Q (m x l) */
-static void tsvd_orthonormalize(double *Q, size_t m, size_t l) {
+/* Fast parallel Cholesky-QR orthonormalization of Q (m x l) with MGS fallback */
+static void tsvd_orthonormalize_mgs(double *Q, size_t m, size_t l) {
     for (size_t c = 0u; c < l; ++c) {
         for (int pass = 0; pass < 2; ++pass) {
             for (size_t prev = 0u; prev < c; ++prev) {
@@ -437,6 +437,60 @@ static void tsvd_orthonormalize(double *Q, size_t m, size_t l) {
             }
         }
     }
+}
+
+static void tsvd_orthonormalize(double *Q, size_t m, size_t l) {
+    if (m <= l || l <= 1u) {
+        tsvd_orthonormalize_mgs(Q, m, l);
+        return;
+    }
+    double *G = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               l * l * sizeof(double));
+    double *Linv = (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN, l * l,
+                                                   sizeof(double));
+    double *Qnew = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                  m * l * sizeof(double));
+    if (!G || !Linv || !Qnew) {
+        crater_aligned_free(G);
+        crater_aligned_free(Linv);
+        crater_aligned_free(Qnew);
+        tsvd_orthonormalize_mgs(Q, m, l);
+        return;
+    }
+    /* G = Q^T Q = L L^T => Q_orth = Q * (L^{-1})^T */
+    crater_dsyrk(true, l, m, 1.0, Q, l, 0.0, G, l);
+    if (crater_dpotrf(l, G, l) == CRATER_OK) {
+        bool ok = true;
+        /* Compute Linv = L^{-1} (lower triangular) */
+        for (size_t i = 0u; i < l; ++i) {
+            double diag = G[i * l + i];
+            if (!(diag > 1e-12)) {
+                ok = false;
+                break;
+            }
+            Linv[i * l + i] = 1.0 / diag;
+            for (size_t j = 0u; j < i; ++j) {
+                double s = 0.0;
+                for (size_t k = j; k < i; ++k) {
+                    s += G[i * l + k] * Linv[k * l + j];
+                }
+                Linv[i * l + j] = -s / diag;
+            }
+        }
+        if (ok) {
+            crater_dgemm(false, true, m, l, l, 1.0, Q, l, Linv, l, 0.0, Qnew,
+                         l);
+            memcpy(Q, Qnew, m * l * sizeof(double));
+            crater_aligned_free(G);
+            crater_aligned_free(Linv);
+            crater_aligned_free(Qnew);
+            return;
+        }
+    }
+    crater_aligned_free(G);
+    crater_aligned_free(Linv);
+    crater_aligned_free(Qnew);
+    tsvd_orthonormalize_mgs(Q, m, l);
 }
 
 static void tsvd_compute_explained_var(CraterTruncatedSVD *m, const double *U,
@@ -636,6 +690,10 @@ CraterStatus crater_truncated_svd_fit_csr(CraterTruncatedSVD *m,
         return CRATER_ERR_OOM;
     }
 
+    CraterCsrMatrix X_csc;
+    memset(&X_csc, 0, sizeof(X_csc));
+    bool has_csc = (crater_csr_transpose(X, &X_csc) == CRATER_OK);
+
     CraterRng rng;
     crater_rng_seed(&rng, seed ? seed : 42u);
     for (size_t i = 0u; i < d * l; ++i) {
@@ -645,13 +703,22 @@ CraterStatus crater_truncated_svd_fit_csr(CraterTruncatedSVD *m,
     tsvd_orthonormalize(Q, n, l);
 
     for (size_t it = 0u; it < n_iter; ++it) {
-        crater_csr_dgemm_t_dense(X, Q, l, Z);
+        if (has_csc) {
+            crater_csr_dgemm_dense(&X_csc, Q, l, Z);
+        } else {
+            crater_csr_dgemm_t_dense(X, Q, l, Z);
+        }
         tsvd_orthonormalize(Z, d, l);
         crater_csr_dgemm_dense(X, Z, l, Q);
         tsvd_orthonormalize(Q, n, l);
     }
 
-    crater_csr_dgemm_t_dense(X, Q, l, Z);
+    if (has_csc) {
+        crater_csr_dgemm_dense(&X_csc, Q, l, Z);
+        crater_csr_destroy(&X_csc);
+    } else {
+        crater_csr_dgemm_t_dense(X, Q, l, Z);
+    }
     for (size_t j = 0u; j < d; ++j) {
         for (size_t c = 0u; c < l; ++c) {
             B[c * d + j] = Z[j * l + c];

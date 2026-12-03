@@ -1391,6 +1391,11 @@ CraterStatus crater_svc_load(CraterSVC *m, CraterReader *r) {
     }
     m->n_models = (size_t)crater_read_u64(r);
     m->probability = crater_read_u8(r) != 0u;
+    if (r->status != CRATER_OK || m->n_models == 0u || m->n_features == 0u ||
+        m->n_models > (r->len - r->pos) / 24u) {
+        crater_svc_destroy(m);
+        return CRATER_ERR_FORMAT;
+    }
     if (m->probability) {
         size_t na = 0u, nb = 0u;
         st = crater_read_f64_array_alloc(r, &m->platt_a, &na);

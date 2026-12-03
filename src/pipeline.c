@@ -453,7 +453,8 @@ CraterStatus crater_col_transformer_load(CraterColumnTransformer *ct,
     ct->n_input_features = (size_t)crater_read_u64(r);
     ct->n_output_features = (size_t)crater_read_u64(r);
     size_t n_ent = (size_t)crater_read_u64(r);
-    if (r->status != CRATER_OK || n_ent > 10000u) {
+    if (r->status != CRATER_OK || n_ent > 10000u ||
+        n_ent > (r->len - r->pos) / 12u) {
         crater_col_transformer_destroy(ct);
         return CRATER_ERR_FORMAT;
     }
@@ -461,7 +462,7 @@ CraterStatus crater_col_transformer_load(CraterColumnTransformer *ct,
         CraterColTransformKind kind =
             (CraterColTransformKind)crater_read_u32(r);
         size_t nc = (size_t)crater_read_u64(r);
-        if (r->status != CRATER_OK || nc == 0u || nc > 1000000u) {
+        if (r->status != CRATER_OK || nc == 0u || nc > (r->len - r->pos) / 8u) {
             crater_col_transformer_destroy(ct);
             return CRATER_ERR_FORMAT;
         }
@@ -1319,7 +1320,8 @@ CraterStatus crater_pipeline_load(CraterPipeline *p, CraterReader *r) {
     }
     crater_pipeline_destroy(p);
     size_t n_steps = (size_t)crater_read_u64(r);
-    if (r->status != CRATER_OK || n_steps > 1000u) {
+    if (r->status != CRATER_OK || n_steps > 1000u ||
+        n_steps > (r->len - r->pos) / 4u) {
         return CRATER_ERR_FORMAT;
     }
     for (size_t i = 0u; i < n_steps; ++i) {

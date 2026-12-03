@@ -120,10 +120,10 @@ A pure C11 classical machine learning library with dual math backend (zero-depen
 - [x] Write Phase 12 unit tests and verify under Release + ASan/UBSan.
 
 ## Phase 13 (M5): Hardening, Deserializer Fuzzing & Expanded Parity/Benchmarks
-- [ ] Write comprehensive edge-case & numerical torture test suite (`tests/test_edge_cases.c`).
-- [ ] Build & run Clang `libFuzzer` + ASan harnesses (`fuzz/fuzz_deserialize.c`) across all binary deserializers + add frozen v1.0 `.crtr` backward-compatibility test (`tests/test_format_compat.c`).
-- [ ] Expand `scikit-learn` numerical parity suite to 60+ cases covering all new v1.0 estimators and features.
-- [ ] Run updated head-to-head benchmarks vs `scikit-learn`.
+- [x] Write comprehensive edge-case & numerical torture test suite (`tests/test_edge_cases.c`).
+- [x] Build & run Clang `libFuzzer` + ASan harnesses (`fuzz/fuzz_deserialize.c`) across all binary deserializers + add frozen v1.0 `.crtr` backward-compatibility test (`tests/test_format_compat.c`).
+- [x] Expand `scikit-learn` numerical parity suite to 60+ cases covering all new v1.0 estimators and features.
+- [x] Run updated head-to-head benchmarks vs `scikit-learn`.
 
 ## Phase 14 (M6): Packaging, ABI Freeze & v1.0.0 Release
 - [ ] Add `CRATER_API` symbol visibility, `BUILD_SHARED_LIBS` (`SOVERSION 1`), CMake `install()` / `craterConfig.cmake` / `crater.pc`, and verify downstream `find_package(crater 1.0 REQUIRED)`.

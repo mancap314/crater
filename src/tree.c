@@ -944,6 +944,9 @@ static CraterStatus read_tree_nodes(CraterReader *r, CraterTreeNode **out_nodes,
     if (r->status != CRATER_OK) {
         return r->status;
     }
+    if (n > (r->len - r->pos) / 40u) {
+        return CRATER_ERR_FORMAT;
+    }
     CraterTreeNode *nodes =
         (CraterTreeNode *)calloc(n > 0u ? n : 1u, sizeof(CraterTreeNode));
     if (!nodes) {

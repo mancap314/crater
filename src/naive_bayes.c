@@ -32,7 +32,8 @@ static size_t extract_classes_nb(const int64_t *y, size_t n,
             tmp[k++] = tmp[i];
         }
     }
-    int64_t *cls = (int64_t *)malloc(k * sizeof(int64_t));
+    int64_t *cls = (int64_t *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                   k * sizeof(int64_t));
     if (!cls) {
         free(tmp);
         return 0u;
@@ -90,7 +91,7 @@ void crater_gaussian_nb_destroy(CraterGaussianNB *m) {
     if (!m) {
         return;
     }
-    free(m->classes);
+    crater_aligned_free(m->classes);
     crater_aligned_free(m->class_count);
     crater_aligned_free(m->class_prior);
     crater_aligned_free(m->theta);
@@ -408,7 +409,7 @@ void crater_multinomial_nb_destroy(CraterMultinomialNB *m) {
     if (!m) {
         return;
     }
-    free(m->classes);
+    crater_aligned_free(m->classes);
     crater_aligned_free(m->class_count);
     crater_aligned_free(m->feature_count);
     crater_aligned_free(m->class_log_prior);

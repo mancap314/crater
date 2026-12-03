@@ -16,9 +16,11 @@ import numpy as np
 
 warnings.filterwarnings("ignore")
 
-from sklearn.cluster import KMeans
+from scipy import sparse as scsp
+from sklearn.cluster import DBSCAN, KMeans
 from sklearn.datasets import make_blobs, make_classification, make_regression
-from sklearn.decomposition import PCA
+from sklearn.decomposition import PCA, TruncatedSVD
+from sklearn.naive_bayes import GaussianNB, MultinomialNB
 from sklearn.ensemble import (
     HistGradientBoostingClassifier,
     HistGradientBoostingRegressor,
@@ -148,6 +150,24 @@ def main():
         save_i64(os.path.join(d, "knn_ytr.bin"), y_knn_tr)
         save_f64(os.path.join(d, "knn_Xte.bin"), X_knn_te)
 
+        X_db, _ = make_blobs(
+            n_samples=5000, n_features=8, centers=6, cluster_std=0.7, random_state=42
+        )
+        save_f64(os.path.join(d, "db_X.bin"), X_db)
+
+        # Sparse CSR matrix (10k x 500, 5% density = 250k nnz)
+        X_csr = scsp.random(10000, 500, density=0.05, format="csr", random_state=42, data_rvs=lambda s: rng.normal(size=s))
+        w_csr = rng.normal(size=500)
+        y_csr_reg = X_csr @ w_csr + rng.normal(scale=0.5, size=10000)
+        y_csr_bin = (y_csr_reg > 0.0).astype(np.int64)
+        X_csr_pos = X_csr.copy()
+        X_csr_pos.data = np.abs(X_csr_pos.data)
+        save_i64(os.path.join(d, "csr_indptr.bin"), X_csr.indptr)
+        save_i64(os.path.join(d, "csr_indices.bin"), X_csr.indices)
+        save_f64(os.path.join(d, "csr_data.bin"), X_csr.data)
+        save_f64(os.path.join(d, "csr_yreg.bin"), y_csr_reg)
+        save_i64(os.path.join(d, "csr_ybin.bin"), y_csr_bin)
+
         cases = [
             ("standard_scaler", "StandardScaler (50k x 64)", 5, lambda: StandardScaler().fit_transform(X_sc)),
             ("ols", "LinearRegression OLS (20k x 64)", 5, lambda: LinearRegression().fit(X_lin, y_lin).predict(X_lin)),
@@ -165,6 +185,12 @@ def main():
             ("kmeans", "KMeans k=8 n_init=5 (20k x 32)", 3, lambda: KMeans(n_clusters=8, n_init=5, max_iter=100, tol=1e-4, random_state=42).fit(X_km)),
             ("knn_clf", "KNN Clf k=5 brute (5k x 1k x 20)", 5, lambda: KNeighborsClassifier(n_neighbors=5, algorithm="brute", n_jobs=-1).fit(X_knn_tr, y_knn_tr).predict(X_knn_te)),
             ("pca", "PCA k=10 full (20k x 64)", 5, lambda: PCA(n_components=10, svd_solver="full").fit_transform(X_lin)),
+            ("gaussian_nb", "GaussianNB 5-cls (15k x 32)", 5, lambda: GaussianNB().fit(X_cm, y_cm).predict(X_cm)),
+            ("dbscan", "DBSCAN KD-Tree (5k x 8)", 3, lambda: DBSCAN(eps=1.8, min_samples=10).fit(X_db)),
+            ("ridge_csr", "Sparse Ridge CSR (10k x 500, 5%)", 5, lambda: Ridge(alpha=1.0).fit(X_csr, y_csr_reg).predict(X_csr)),
+            ("logistic_csr", "Sparse Logistic CSR (10k x 500, 5%)", 3, lambda: LogisticRegression(C=1.0, max_iter=100, tol=1e-4).fit(X_csr, y_csr_bin).predict(X_csr)),
+            ("mnb_csr", "Sparse MultinomialNB (10k x 500, 5%)", 5, lambda: MultinomialNB(alpha=1.0).fit(X_csr_pos, y_csr_bin).predict(X_csr_pos)),
+            ("tsvd_csr", "TruncatedSVD CSR k=16 (10k x 500)", 3, lambda: TruncatedSVD(n_components=16, n_iter=5, random_state=42).fit_transform(X_csr)),
         ]
 
         print(f"{'Benchmark':<38} | {'crater (min/med ms)':>20} | {'sklearn (min/med ms)':>20} | {'Speedup':>8}")

@@ -1003,7 +1003,8 @@ static size_t extract_classes_sparse(const int64_t *y, size_t n,
             tmp[k++] = tmp[i];
         }
     }
-    int64_t *cls = (int64_t *)malloc(k * sizeof(int64_t));
+    int64_t *cls = (int64_t *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                   k * sizeof(int64_t));
     if (!cls) {
         free(tmp);
         return 0u;
@@ -1031,11 +1032,13 @@ static size_t find_class_sparse(const int64_t *classes, size_t k, int64_t val) {
 
 typedef struct CsrLogLossCtx {
     const CraterCsrMatrix *X;
+    const CraterCsrMatrix *X_csc; /* optional precomputed transpose */
     const int64_t *y_idx;
     const double *weights;
     size_t n_classes;
     bool fit_intercept;
     double l2;
+    double inv_sw; /* 1 / sum_w for well-scaled L-BFGS */
     double *scores; /* n or n * K */
     double *diff;   /* n or n * K */
 } CsrLogLossCtx;
@@ -1047,6 +1050,7 @@ static double csr_binary_loss_grad(const double *theta, double *grad,
     size_t p = c->X->n_cols;
     size_t stride = p + (c->fit_intercept ? 1u : 0u);
     double b = c->fit_intercept ? theta[p] : 0.0;
+    double inv_sw = c->inv_sw;
 
     crater_csr_dgemv(1.0, c->X, theta, 0.0, c->scores);
     double loss = 0.0;
@@ -1055,7 +1059,7 @@ static double csr_binary_loss_grad(const double *theta, double *grad,
         double z = c->scores[i] + b;
         double yi = (c->y_idx[i] == 1) ? 1.0 : -1.0;
         double yz = yi * z;
-        double wi = c->weights ? c->weights[i] : 1.0;
+        double wi = (c->weights ? c->weights[i] : 1.0) * inv_sw;
         double log_term;
         if (yz >= 0.0) {
             log_term = log1p(exp(-yz));
@@ -1068,13 +1072,18 @@ static double csr_binary_loss_grad(const double *theta, double *grad,
         c->diff[i] = d;
         grad_b += d;
     }
-    crater_csr_dgemv_t(1.0, c->X, c->diff, 0.0, grad);
+    if (c->X_csc) {
+        crater_csr_dgemv(1.0, c->X_csc, c->diff, 0.0, grad);
+    } else {
+        crater_csr_dgemv_t(1.0, c->X, c->diff, 0.0, grad);
+    }
+    double l2_s = c->l2 * inv_sw;
     double reg = 0.0;
     for (size_t j = 0u; j < p; ++j) {
         reg += theta[j] * theta[j];
-        grad[j] += c->l2 * theta[j];
+        grad[j] += l2_s * theta[j];
     }
-    loss += 0.5 * c->l2 * reg;
+    loss += 0.5 * l2_s * reg;
     if (c->fit_intercept) {
         grad[p] = grad_b;
     }
@@ -1089,12 +1098,12 @@ static double csr_multi_loss_grad(const double *theta, double *grad,
     size_t p = c->X->n_cols;
     size_t K = c->n_classes;
     size_t stride = p + (c->fit_intercept ? 1u : 0u);
+    double inv_sw = c->inv_sw;
 
-    /* Compute scores[i, k] = x_i^T w_k + b_k for each class k */
     memset(grad, 0, K * stride * sizeof(double));
     for (size_t k = 0u; k < K; ++k) {
         const double *wk = theta + k * stride;
-        double *sk = c->scores + k * n; /* K x n layout for fast csr_dgemv */
+        double *sk = c->scores + k * n;
         crater_csr_dgemv(1.0, c->X, wk, 0.0, sk);
         if (c->fit_intercept) {
             double bk = wk[p];
@@ -1106,7 +1115,7 @@ static double csr_multi_loss_grad(const double *theta, double *grad,
 
     double loss = 0.0;
     for (size_t i = 0u; i < n; ++i) {
-        double wi = c->weights ? c->weights[i] : 1.0;
+        double wi = (c->weights ? c->weights[i] : 1.0) * inv_sw;
         double max_z = c->scores[i];
         for (size_t k = 1u; k < K; ++k) {
             double v = c->scores[k * n + i];
@@ -1133,17 +1142,22 @@ static double csr_multi_loss_grad(const double *theta, double *grad,
         }
     }
 
+    double l2_s = c->l2 * inv_sw;
     double reg = 0.0;
     for (size_t k = 0u; k < K; ++k) {
         const double *wk = theta + k * stride;
         double *gk = grad + k * stride;
-        crater_csr_dgemv_t(1.0, c->X, c->diff + k * n, 0.0, gk);
+        if (c->X_csc) {
+            crater_csr_dgemv(1.0, c->X_csc, c->diff + k * n, 0.0, gk);
+        } else {
+            crater_csr_dgemv_t(1.0, c->X, c->diff + k * n, 0.0, gk);
+        }
         for (size_t j = 0u; j < p; ++j) {
             reg += wk[j] * wk[j];
-            gk[j] += c->l2 * wk[j];
+            gk[j] += l2_s * wk[j];
         }
     }
-    loss += 0.5 * c->l2 * reg;
+    loss += 0.5 * l2_s * reg;
     return loss;
 }
 
@@ -1305,7 +1319,7 @@ CraterStatus crater_logistic_fit_csr(CraterLogisticRegression *m,
     int64_t *classes = NULL;
     size_t K = extract_classes_sparse(y, n, &classes);
     if (K < 2u) {
-        free(classes);
+        crater_aligned_free(classes);
         return crater_set_last_error(
             CRATER_ERR_INVALID_ARG,
             "crater_logistic_fit_csr: need at least 2 classes");
@@ -1313,7 +1327,7 @@ CraterStatus crater_logistic_fit_csr(CraterLogisticRegression *m,
 
     int64_t *y_idx = (int64_t *)malloc(n * sizeof(int64_t));
     if (!y_idx) {
-        free(classes);
+        crater_aligned_free(classes);
         return CRATER_ERR_OOM;
     }
     for (size_t i = 0u; i < n; ++i) {
@@ -1326,7 +1340,7 @@ CraterStatus crater_logistic_fit_csr(CraterLogisticRegression *m,
                                         m->class_weight_balanced, &eff_w);
         if (st != CRATER_OK) {
             free(y_idx);
-            free(classes);
+            crater_aligned_free(classes);
             return st;
         }
     }
@@ -1366,10 +1380,28 @@ CraterStatus crater_logistic_fit_csr(CraterLogisticRegression *m,
         return CRATER_ERR_OOM;
     }
 
-    CsrLogLossCtx ctx = {X, y_idx, eff_w, K, fi, 1.0 / C, scores, diff};
+    double sum_w = 0.0;
+    if (eff_w) {
+        for (size_t i = 0u; i < n; ++i) sum_w += eff_w[i];
+    } else {
+        sum_w = (double)n;
+    }
+    CraterCsrMatrix X_csc;
+    memset(&X_csc, 0, sizeof(X_csc));
+    bool has_csc = false;
+    if (X->nnz >= 16384u && crater_csr_transpose(X, &X_csc) == CRATER_OK) {
+        has_csc = true;
+    }
+
+    CsrLogLossCtx ctx = {X, has_csc ? &X_csc : NULL, y_idx, eff_w, K, fi,
+                         1.0 / C, sum_w > 0.0 ? 1.0 / sum_w : 1.0, scores,
+                         diff};
     m->n_iter = csr_lbfgs_solve(
         dim, theta, (K == 2u) ? csr_binary_loss_grad : csr_multi_loss_grad,
         &ctx, max_iter, tol);
+    if (has_csc) {
+        crater_csr_destroy(&X_csc);
+    }
 
     for (size_t r = 0u; r < n_rows_w; ++r) {
         memcpy(m->coef + r * p, theta + r * stride, p * sizeof(double));
@@ -1653,7 +1685,7 @@ CraterStatus crater_linear_svc_fit_csr(CraterLinearSVC *m,
     int64_t *classes = NULL;
     size_t K = extract_classes_sparse(y, n, &classes);
     if (K < 2u) {
-        free(classes);
+        crater_aligned_free(classes);
         return crater_set_last_error(
             CRATER_ERR_INVALID_ARG,
             "crater_linear_svc_fit_csr: need at least 2 classes");
@@ -1661,7 +1693,7 @@ CraterStatus crater_linear_svc_fit_csr(CraterLinearSVC *m,
 
     int64_t *y_idx_svc = (int64_t *)malloc(n * sizeof(int64_t));
     if (!y_idx_svc) {
-        free(classes);
+        crater_aligned_free(classes);
         return CRATER_ERR_OOM;
     }
     for (size_t i = 0u; i < n; ++i) {
@@ -1673,7 +1705,7 @@ CraterStatus crater_linear_svc_fit_csr(CraterLinearSVC *m,
                                         m->class_weight_balanced, &eff_w);
         if (st != CRATER_OK) {
             free(y_idx_svc);
-            free(classes);
+            crater_aligned_free(classes);
             return st;
         }
     }

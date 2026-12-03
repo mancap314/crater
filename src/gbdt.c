@@ -1505,7 +1505,7 @@ static CraterStatus load_hist_tree(CraterHistTree *t, CraterReader *r) {
     if (r->status != CRATER_OK) {
         return r->status;
     }
-    if (t->n_nodes > 1000000u) {
+    if (t->n_nodes > 1000000u || t->n_nodes > (r->len - r->pos) / 31u) {
         return crater_set_last_error(CRATER_ERR_FORMAT,
                                      "load_hist_tree: excessive node count %zu",
                                      t->n_nodes);
@@ -2117,7 +2117,8 @@ CraterStatus crater_hist_gbdt_clf_load(CraterHistGBDTClassifier *m,
         return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
     }
     m->n_trees = (size_t)crater_read_u64(r);
-    if (r->status != CRATER_OK || m->n_trees > 1000000u) {
+    if (r->status != CRATER_OK || m->n_trees > 1000000u ||
+        m->n_trees > (r->len - r->pos) / 8u) {
         crater_hist_gbdt_clf_destroy(m);
         return CRATER_ERR_FORMAT;
     }
@@ -2483,7 +2484,8 @@ CraterStatus crater_hist_gbdt_reg_load(CraterHistGBDTRegressor *m,
         return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
     }
     m->n_trees = (size_t)crater_read_u64(r);
-    if (r->status != CRATER_OK || m->n_trees > 1000000u) {
+    if (r->status != CRATER_OK || m->n_trees > 1000000u ||
+        m->n_trees > (r->len - r->pos) / 8u) {
         crater_hist_gbdt_reg_destroy(m);
         return CRATER_ERR_FORMAT;
     }

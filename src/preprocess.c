@@ -1642,8 +1642,10 @@ CraterStatus crater_onehot_encoder_load(CraterOneHotEncoder *enc,
     enc->handle_unknown_ignore = crater_read_u8(r) != 0u;
     enc->n_features = (size_t)crater_read_u64(r);
     enc->n_output_features = (size_t)crater_read_u64(r);
-    if (r->status != CRATER_OK) {
-        return r->status;
+    if (r->status != CRATER_OK || enc->n_features == 0u ||
+        enc->n_features > (r->len - r->pos) / 8u) {
+        crater_onehot_encoder_destroy(enc);
+        return CRATER_ERR_FORMAT;
     }
     enc->n_categories = (size_t *)calloc(enc->n_features, sizeof(size_t));
     enc->categories = (int64_t **)calloc(enc->n_features, sizeof(int64_t *));
@@ -1659,13 +1661,15 @@ CraterStatus crater_onehot_encoder_load(CraterOneHotEncoder *enc,
             crater_onehot_encoder_destroy(enc);
             return st;
         }
-        enc->categories[j] = (int64_t *)malloc(nc * sizeof(int64_t));
-        if (!enc->categories[j]) {
-            crater_aligned_free(arr);
-            crater_onehot_encoder_destroy(enc);
-            return CRATER_ERR_OOM;
+        if (nc > 0u) {
+            enc->categories[j] = (int64_t *)malloc(nc * sizeof(int64_t));
+            if (!enc->categories[j]) {
+                crater_aligned_free(arr);
+                crater_onehot_encoder_destroy(enc);
+                return CRATER_ERR_OOM;
+            }
+            memcpy(enc->categories[j], arr, nc * sizeof(int64_t));
         }
-        memcpy(enc->categories[j], arr, nc * sizeof(int64_t));
         crater_aligned_free(arr);
         enc->n_categories[j] = nc;
     }

@@ -478,6 +478,564 @@ int main(int argc, char **argv) {
         return rc;
     }
 
+    /* Weighted Metrics: metrics_w <ytc> <ypc> <wc> <nc> <ytr> <ypr> <wr> <nr> <out> */
+    if (strcmp(op, "metrics_w") == 0) {
+        size_t tmp = 0u;
+        int64_t *ytc = read_i64_bin(argv[2], &tmp);
+        int64_t *ypc = read_i64_bin(argv[3], &tmp);
+        double *wc = read_f64_bin(argv[4], &tmp);
+        size_t nc = (size_t)strtoull(argv[5], NULL, 10);
+        double *ytr = read_f64_bin(argv[6], &tmp);
+        double *ypr = read_f64_bin(argv[7], &tmp);
+        double *wr = read_f64_bin(argv[8], &tmp);
+        size_t nr = (size_t)strtoull(argv[9], NULL, 10);
+        double out[3];
+        out[0] = crater_accuracy_score_weighted(ytc, ypc, wc, nc);
+        out[1] = crater_mse_weighted(ytr, ypr, wr, nr);
+        out[2] = crater_r2_score_weighted(ytr, ypr, wr, nr);
+        int rc = write_f64_bin(argv[10], out, 3u);
+        free(ytc);
+        free(ypc);
+        free(wc);
+        free(ytr);
+        free(ypr);
+        free(wr);
+        return rc;
+    }
+
+    /* Weighted regression family: reg_w <algo> <Xtr> <ytr> <w> <n> <d> <Xte> <nte> <out> */
+    if (strcmp(op, "reg_w") == 0) {
+        const char *algo = argv[2];
+        size_t tmp = 0u;
+        double *Xtr = read_f64_bin(argv[3], &tmp);
+        double *ytr = read_f64_bin(argv[4], &tmp);
+        double *sw = read_f64_bin(argv[5], &tmp);
+        size_t n = (size_t)strtoull(argv[6], NULL, 10);
+        size_t d = (size_t)strtoull(argv[7], NULL, 10);
+        double *Xte = read_f64_bin(argv[8], &tmp);
+        size_t nte = (size_t)strtoull(argv[9], NULL, 10);
+        CraterMatrixView Vtr = crater_matrix_view_make(Xtr, n, d, d);
+        CraterMatrixView Vte = crater_matrix_view_make(Xte, nte, d, d);
+        double *pred = (double *)calloc(nte, sizeof(double));
+        CraterStatus st = CRATER_ERR_INVALID_ARG;
+        if (strcmp(algo, "ols") == 0) {
+            CraterLinearRegression m;
+            crater_linear_reg_init(&m, true);
+            st = crater_linear_reg_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_linear_reg_predict(&m, &Vte, pred);
+            crater_linear_reg_destroy(&m);
+        } else if (strcmp(algo, "ridge") == 0) {
+            CraterRidge m;
+            crater_ridge_init(&m, 1.5, true);
+            st = crater_ridge_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_ridge_predict(&m, &Vte, pred);
+            crater_ridge_destroy(&m);
+        } else if (strcmp(algo, "lasso") == 0) {
+            CraterLasso m;
+            crater_lasso_init(&m, 0.1, true, 2000u, 1e-6);
+            st = crater_lasso_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_lasso_predict(&m, &Vte, pred);
+            crater_lasso_destroy(&m);
+        } else if (strcmp(algo, "enet") == 0) {
+            CraterElasticNet m;
+            crater_elasticnet_init(&m, 0.15, 0.5, true, 2000u, 1e-6);
+            st = crater_elasticnet_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_elasticnet_predict(&m, &Vte, pred);
+            crater_elasticnet_destroy(&m);
+        } else if (strcmp(algo, "dt_reg") == 0) {
+            CraterTreeParams tp = {.max_depth = 6u,
+                                   .min_samples_split = 2u,
+                                   .min_samples_leaf = 1u,
+                                   .max_features = 0u,
+                                   .criterion = CRATER_CRITERION_MSE,
+                                   .seed = 42u,
+                                   .class_weight_balanced = false};
+            CraterDecisionTreeRegressor m;
+            crater_dt_reg_init(&m, tp);
+            st = crater_dt_reg_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_dt_reg_predict(&m, &Vte, pred);
+            crater_dt_reg_destroy(&m);
+        } else if (strcmp(algo, "gbdt_reg") == 0) {
+            CraterHistGBDTParams gp = crater_hist_gbdt_default_params();
+            gp.max_iter = 60u;
+            gp.max_leaf_nodes = 15u;
+            gp.min_samples_leaf = 10u;
+            gp.seed = 42u;
+            CraterHistGBDTRegressor m;
+            crater_hist_gbdt_reg_init(&m, gp);
+            st = crater_hist_gbdt_reg_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_hist_gbdt_reg_predict(&m, &Vte, pred);
+            crater_hist_gbdt_reg_destroy(&m);
+        } else if (strcmp(algo, "gbdt_mae") == 0 ||
+                   strcmp(algo, "gbdt_q80") == 0 ||
+                   strcmp(algo, "gbdt_nan") == 0) {
+            CraterHistGBDTParams gp = crater_hist_gbdt_default_params();
+            gp.max_iter = 80u;
+            gp.max_leaf_nodes = 15u;
+            gp.min_samples_leaf = 10u;
+            gp.seed = 42u;
+            if (strcmp(algo, "gbdt_mae") == 0) {
+                gp.reg_loss = CRATER_GBDT_LOSS_MAE;
+            } else if (strcmp(algo, "gbdt_q80") == 0) {
+                gp.reg_loss = CRATER_GBDT_LOSS_QUANTILE;
+                gp.quantile_alpha = 0.8;
+            }
+            CraterHistGBDTRegressor m;
+            crater_hist_gbdt_reg_init(&m, gp);
+            st = crater_hist_gbdt_reg_fit(&m, &Vtr, ytr, NULL);
+            if (st == CRATER_OK) st = crater_hist_gbdt_reg_predict(&m, &Vte, pred);
+            crater_hist_gbdt_reg_destroy(&m);
+        }
+        int rc = (st == CRATER_OK) ? write_f64_bin(argv[10], pred, nte) : 2;
+        free(Xtr);
+        free(ytr);
+        free(sw);
+        free(Xte);
+        free(pred);
+        return rc;
+    }
+
+    /* Weighted / Balanced / Platt / NaN / NB classifiers:
+     * clf_v1 <algo> <Xtr> <ytr> <w_or_none> <n> <d> <Xte> <nte> <out_y> [out_proba] */
+    if (strcmp(op, "clf_v1") == 0) {
+        const char *algo = argv[2];
+        size_t tmp = 0u;
+        double *Xtr = read_f64_bin(argv[3], &tmp);
+        int64_t *ytr = read_i64_bin(argv[4], &tmp);
+        double *sw =
+            (strcmp(argv[5], "none") == 0) ? NULL : read_f64_bin(argv[5], &tmp);
+        size_t n = (size_t)strtoull(argv[6], NULL, 10);
+        size_t d = (size_t)strtoull(argv[7], NULL, 10);
+        double *Xte = read_f64_bin(argv[8], &tmp);
+        size_t nte = (size_t)strtoull(argv[9], NULL, 10);
+        CraterMatrixView Vtr = crater_matrix_view_make(Xtr, n, d, d);
+        CraterMatrixView Vte = crater_matrix_view_make(Xte, nte, d, d);
+        int64_t *yp = (int64_t *)calloc(nte, sizeof(int64_t));
+        double *proba = NULL;
+        size_t n_cls = 0u;
+        CraterStatus st = CRATER_ERR_INVALID_ARG;
+        if (strcmp(algo, "logistic_w") == 0 ||
+            strcmp(algo, "logistic_bal") == 0) {
+            CraterLogisticRegression m;
+            crater_logistic_init(&m, 1.0, true, 300u, 1e-6);
+            if (strcmp(algo, "logistic_bal") == 0) {
+                crater_logistic_set_balanced(&m, true);
+            }
+            st = crater_logistic_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) {
+                n_cls = m.n_classes;
+                st = crater_logistic_predict(&m, &Vte, yp);
+                if (st == CRATER_OK && argc > 11) {
+                    proba = (double *)calloc(nte * n_cls, sizeof(double));
+                    st = crater_logistic_predict_proba(&m, &Vte, proba);
+                }
+            }
+            crater_logistic_destroy(&m);
+        } else if (strcmp(algo, "linear_svc_w") == 0 ||
+                   strcmp(algo, "linear_svc_bal") == 0) {
+            CraterLinearSVC m;
+            crater_linear_svc_init(&m, 1.0, CRATER_SVM_LOSS_L2, true, 1e-5,
+                                   2000u, 42u);
+            if (strcmp(algo, "linear_svc_bal") == 0) {
+                crater_linear_svc_set_balanced(&m, true);
+            }
+            st = crater_linear_svc_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_linear_svc_predict(&m, &Vte, yp);
+            crater_linear_svc_destroy(&m);
+        } else if (strcmp(algo, "svc_rbf_w") == 0 ||
+                   strcmp(algo, "svc_platt") == 0) {
+            CraterSVC m;
+            crater_svc_init(&m, 1.0, CRATER_KERNEL_RBF, -1.0, 0.0, 3, 1e-4,
+                            2000u);
+            if (strcmp(algo, "svc_platt") == 0) {
+                crater_svc_set_probability(&m, true);
+            }
+            st = crater_svc_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) {
+                n_cls = m.n_classes;
+                st = crater_svc_predict(&m, &Vte, yp);
+                if (st == CRATER_OK && argc > 11 &&
+                    strcmp(algo, "svc_platt") == 0) {
+                    proba = (double *)calloc(nte * n_cls, sizeof(double));
+                    st = crater_svc_predict_proba(&m, &Vte, proba);
+                }
+            }
+            crater_svc_destroy(&m);
+        } else if (strcmp(algo, "dt_clf_w") == 0) {
+            CraterTreeParams tp = {.max_depth = 6u,
+                                   .min_samples_split = 2u,
+                                   .min_samples_leaf = 1u,
+                                   .max_features = 0u,
+                                   .criterion = CRATER_CRITERION_GINI,
+                                   .seed = 42u,
+                                   .class_weight_balanced = false};
+            CraterDecisionTreeClassifier m;
+            crater_dt_clf_init(&m, tp);
+            st = crater_dt_clf_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) st = crater_dt_clf_predict(&m, &Vte, yp);
+            crater_dt_clf_destroy(&m);
+        } else if (strcmp(algo, "gbdt_clf_nan") == 0) {
+            CraterHistGBDTParams gp = crater_hist_gbdt_default_params();
+            gp.max_iter = 60u;
+            gp.max_leaf_nodes = 15u;
+            gp.min_samples_leaf = 10u;
+            gp.seed = 42u;
+            CraterHistGBDTClassifier m;
+            crater_hist_gbdt_clf_init(&m, gp);
+            st = crater_hist_gbdt_clf_fit(&m, &Vtr, ytr, NULL);
+            if (st == CRATER_OK) st = crater_hist_gbdt_clf_predict(&m, &Vte, yp);
+            crater_hist_gbdt_clf_destroy(&m);
+        } else if (strcmp(algo, "gaussian_nb") == 0) {
+            CraterGaussianNB m;
+            crater_gaussian_nb_init(&m, 1e-9);
+            st = crater_gaussian_nb_fit(&m, &Vtr, ytr, sw);
+            if (st == CRATER_OK) {
+                n_cls = m.n_classes;
+                st = crater_gaussian_nb_predict(&m, &Vte, yp);
+                if (st == CRATER_OK && argc > 11) {
+                    proba = (double *)calloc(nte * n_cls, sizeof(double));
+                    st = crater_gaussian_nb_predict_proba(&m, &Vte, proba);
+                }
+            }
+            crater_gaussian_nb_destroy(&m);
+        } else if (strcmp(algo, "multinomial_nb") == 0 ||
+                   strcmp(algo, "multinomial_nb_csr") == 0) {
+            CraterMultinomialNB m;
+            crater_multinomial_nb_init(&m, 1.0, true);
+            if (strcmp(algo, "multinomial_nb_csr") == 0) {
+                CraterCsrMatrix Str, Ste;
+                st = crater_csr_from_dense(&Vtr, 0.0, &Str);
+                if (st == CRATER_OK) st = crater_csr_from_dense(&Vte, 0.0, &Ste);
+                if (st == CRATER_OK) {
+                    st = crater_multinomial_nb_fit_csr(&m, &Str, ytr, sw);
+                    if (st == CRATER_OK) {
+                        n_cls = m.n_classes;
+                        st = crater_multinomial_nb_predict_csr(&m, &Ste, yp);
+                        if (st == CRATER_OK && argc > 11) {
+                            proba = (double *)calloc(nte * n_cls, sizeof(double));
+                            st = crater_multinomial_nb_predict_proba_csr(
+                                &m, &Ste, proba);
+                        }
+                    }
+                }
+                crater_csr_destroy(&Str);
+                crater_csr_destroy(&Ste);
+            } else {
+                st = crater_multinomial_nb_fit(&m, &Vtr, ytr, sw);
+                if (st == CRATER_OK) {
+                    n_cls = m.n_classes;
+                    st = crater_multinomial_nb_predict(&m, &Vte, yp);
+                    if (st == CRATER_OK && argc > 11) {
+                        proba = (double *)calloc(nte * n_cls, sizeof(double));
+                        st = crater_multinomial_nb_predict_proba(&m, &Vte, proba);
+                    }
+                }
+            }
+            crater_multinomial_nb_destroy(&m);
+        } else if (strcmp(algo, "pipeline_ss_log") == 0) {
+            CraterStandardScaler sc;
+            crater_standard_scaler_init(&sc, true, true);
+            CraterLogisticRegression lr;
+            crater_logistic_init(&lr, 1.0, true, 300u, 1e-6);
+            CraterPipeline pipe;
+            crater_pipeline_init(&pipe);
+            crater_pipeline_add_step(&pipe, CRATER_STEP_STANDARD_SCALER, &sc);
+            crater_pipeline_set_estimator(&pipe, CRATER_EST_LOGISTIC_REG, &lr);
+            st = crater_pipeline_fit_clf(&pipe, &Vtr, ytr, NULL);
+            if (st == CRATER_OK) {
+                n_cls = lr.n_classes;
+                st = crater_pipeline_predict_clf(&pipe, &Vte, yp);
+                if (st == CRATER_OK && argc > 11) {
+                    proba = (double *)calloc(nte * n_cls, sizeof(double));
+                    st = crater_pipeline_predict_proba(&pipe, &Vte, proba);
+                }
+            }
+            crater_pipeline_destroy(&pipe);
+            crater_standard_scaler_destroy(&sc);
+            crater_logistic_destroy(&lr);
+        }
+        int rc = 2;
+        if (st == CRATER_OK) {
+            rc = write_i64_bin(argv[10], yp, nte);
+            if (proba && argc > 11) {
+                rc |= write_f64_bin(argv[11], proba, nte * n_cls);
+            }
+        }
+        free(Xtr);
+        free(ytr);
+        free(sw);
+        free(Xte);
+        free(yp);
+        free(proba);
+        return rc;
+    }
+
+    /* Sparse CSR regression & classification:
+     * csr_reg <algo> <Xtr> <ytr> <n> <d> <Xte> <nte> <out> */
+    if (strcmp(op, "csr_reg") == 0) {
+        const char *algo = argv[2];
+        size_t tmp = 0u;
+        double *Xtr = read_f64_bin(argv[3], &tmp);
+        double *ytr = read_f64_bin(argv[4], &tmp);
+        size_t n = (size_t)strtoull(argv[5], NULL, 10);
+        size_t d = (size_t)strtoull(argv[6], NULL, 10);
+        double *Xte = read_f64_bin(argv[7], &tmp);
+        size_t nte = (size_t)strtoull(argv[8], NULL, 10);
+        CraterMatrixView Vtr = crater_matrix_view_make(Xtr, n, d, d);
+        CraterMatrixView Vte = crater_matrix_view_make(Xte, nte, d, d);
+        CraterCsrMatrix Str, Ste;
+        crater_csr_from_dense(&Vtr, 0.0, &Str);
+        crater_csr_from_dense(&Vte, 0.0, &Ste);
+        double *pred = (double *)calloc(nte, sizeof(double));
+        CraterStatus st = CRATER_ERR_INVALID_ARG;
+        if (strcmp(algo, "ridge") == 0) {
+            CraterRidge m;
+            crater_ridge_init(&m, 1.5, true);
+            st = crater_ridge_fit_csr(&m, &Str, ytr, NULL);
+            if (st == CRATER_OK) st = crater_ridge_predict_csr(&m, &Ste, pred);
+            crater_ridge_destroy(&m);
+        } else if (strcmp(algo, "lasso") == 0) {
+            CraterLasso m;
+            crater_lasso_init(&m, 0.1, true, 2000u, 1e-6);
+            st = crater_lasso_fit_csr(&m, &Str, ytr, NULL);
+            if (st == CRATER_OK) st = crater_lasso_predict_csr(&m, &Ste, pred);
+            crater_lasso_destroy(&m);
+        } else if (strcmp(algo, "enet") == 0) {
+            CraterElasticNet m;
+            crater_elasticnet_init(&m, 0.15, 0.5, true, 2000u, 1e-6);
+            st = crater_elasticnet_fit_csr(&m, &Str, ytr, NULL);
+            if (st == CRATER_OK)
+                st = crater_elasticnet_predict_csr(&m, &Ste, pred);
+            crater_elasticnet_destroy(&m);
+        } else if (strcmp(algo, "linear_svr") == 0) {
+            CraterLinearSVR m;
+            crater_linear_svr_init(&m, 1.0, 0.1, CRATER_SVM_LOSS_L2, true, 1e-5,
+                                   2000u, 42u);
+            st = crater_linear_svr_fit_csr(&m, &Str, ytr, NULL);
+            if (st == CRATER_OK)
+                st = crater_linear_svr_predict_csr(&m, &Ste, pred);
+            crater_linear_svr_destroy(&m);
+        }
+        int rc = (st == CRATER_OK) ? write_f64_bin(argv[9], pred, nte) : 2;
+        crater_csr_destroy(&Str);
+        crater_csr_destroy(&Ste);
+        free(Xtr);
+        free(ytr);
+        free(Xte);
+        free(pred);
+        return rc;
+    }
+
+    /* csr_clf <algo> <Xtr> <ytr> <n> <d> <Xte> <nte> <out_y> [out_proba] */
+    if (strcmp(op, "csr_clf") == 0) {
+        const char *algo = argv[2];
+        size_t tmp = 0u;
+        double *Xtr = read_f64_bin(argv[3], &tmp);
+        int64_t *ytr = read_i64_bin(argv[4], &tmp);
+        size_t n = (size_t)strtoull(argv[5], NULL, 10);
+        size_t d = (size_t)strtoull(argv[6], NULL, 10);
+        double *Xte = read_f64_bin(argv[7], &tmp);
+        size_t nte = (size_t)strtoull(argv[8], NULL, 10);
+        CraterMatrixView Vtr = crater_matrix_view_make(Xtr, n, d, d);
+        CraterMatrixView Vte = crater_matrix_view_make(Xte, nte, d, d);
+        CraterCsrMatrix Str, Ste;
+        crater_csr_from_dense(&Vtr, 0.0, &Str);
+        crater_csr_from_dense(&Vte, 0.0, &Ste);
+        int64_t *yp = (int64_t *)calloc(nte, sizeof(int64_t));
+        double *proba = NULL;
+        size_t n_cls = 0u;
+        CraterStatus st = CRATER_ERR_INVALID_ARG;
+        if (strcmp(algo, "logistic") == 0) {
+            CraterLogisticRegression m;
+            crater_logistic_init(&m, 1.0, true, 300u, 1e-6);
+            st = crater_logistic_fit_csr(&m, &Str, ytr, NULL);
+            if (st == CRATER_OK) {
+                n_cls = m.n_classes;
+                st = crater_logistic_predict_csr(&m, &Ste, yp);
+                if (st == CRATER_OK && argc > 10) {
+                    proba = (double *)calloc(nte * n_cls, sizeof(double));
+                    st = crater_logistic_predict_proba_csr(&m, &Ste, proba);
+                }
+            }
+            crater_logistic_destroy(&m);
+        } else if (strcmp(algo, "linear_svc") == 0) {
+            CraterLinearSVC m;
+            crater_linear_svc_init(&m, 1.0, CRATER_SVM_LOSS_L2, true, 1e-5,
+                                   2000u, 42u);
+            st = crater_linear_svc_fit_csr(&m, &Str, ytr, NULL);
+            if (st == CRATER_OK)
+                st = crater_linear_svc_predict_csr(&m, &Ste, yp);
+            crater_linear_svc_destroy(&m);
+        }
+        int rc = 2;
+        if (st == CRATER_OK) {
+            rc = write_i64_bin(argv[9], yp, nte);
+            if (proba && argc > 10) {
+                rc |= write_f64_bin(argv[10], proba, nte * n_cls);
+            }
+        }
+        crater_csr_destroy(&Str);
+        crater_csr_destroy(&Ste);
+        free(Xtr);
+        free(ytr);
+        free(Xte);
+        free(yp);
+        free(proba);
+        return rc;
+    }
+
+    /* Weighted KMeans: kmeans_w <X> <w> <n> <d> <k> <out_labels> <out_inertia> */
+    if (strcmp(op, "kmeans_w") == 0) {
+        size_t tmp = 0u;
+        double *X = read_f64_bin(argv[2], &tmp);
+        double *sw = read_f64_bin(argv[3], &tmp);
+        size_t n = (size_t)strtoull(argv[4], NULL, 10);
+        size_t d = (size_t)strtoull(argv[5], NULL, 10);
+        size_t k = (size_t)strtoull(argv[6], NULL, 10);
+        CraterMatrixView V = crater_matrix_view_make(X, n, d, d);
+        int64_t *labels = (int64_t *)calloc(n, sizeof(int64_t));
+        CraterKMeans m;
+        crater_kmeans_init(&m, k, 10u, 300u, 1e-4, 42u);
+        CraterStatus st = crater_kmeans_fit(&m, &V, sw, labels);
+        int rc = 2;
+        if (st == CRATER_OK) {
+            rc = write_i64_bin(argv[7], labels, n) |
+                 write_f64_bin(argv[8], &m.inertia, 1u);
+        }
+        crater_kmeans_destroy(&m);
+        free(X);
+        free(sw);
+        free(labels);
+        return rc;
+    }
+
+    /* DBSCAN: dbscan <metric> <X> <n> <d> <eps> <min_s> <out_labels> */
+    if (strcmp(op, "dbscan") == 0) {
+        CraterDistanceMetric metric =
+            (strcmp(argv[2], "l1") == 0) ? CRATER_DIST_MANHATTAN
+                                         : CRATER_DIST_EUCLIDEAN;
+        size_t tmp = 0u;
+        double *X = read_f64_bin(argv[3], &tmp);
+        size_t n = (size_t)strtoull(argv[4], NULL, 10);
+        size_t d = (size_t)strtoull(argv[5], NULL, 10);
+        double eps = strtod(argv[6], NULL);
+        double min_s = strtod(argv[7], NULL);
+        CraterMatrixView V = crater_matrix_view_make(X, n, d, d);
+        int64_t *labels = (int64_t *)calloc(n, sizeof(int64_t));
+        CraterDBSCAN m;
+        crater_dbscan_init(&m, eps, min_s, metric);
+        CraterStatus st = crater_dbscan_fit_predict(&m, &V, NULL, labels);
+        int rc = (st == CRATER_OK) ? write_i64_bin(argv[8], labels, n) : 2;
+        crater_dbscan_destroy(&m);
+        free(X);
+        free(labels);
+        return rc;
+    }
+
+    /* TruncatedSVD: tsvd <mode> <X> <n> <d> <k> <out_sv> <out_evr> */
+    if (strcmp(op, "tsvd") == 0) {
+        bool sparse = (strcmp(argv[2], "csr") == 0);
+        size_t tmp = 0u;
+        double *X = read_f64_bin(argv[3], &tmp);
+        size_t n = (size_t)strtoull(argv[4], NULL, 10);
+        size_t d = (size_t)strtoull(argv[5], NULL, 10);
+        size_t k = (size_t)strtoull(argv[6], NULL, 10);
+        CraterMatrixView V = crater_matrix_view_make(X, n, d, d);
+        CraterTruncatedSVD m;
+        crater_truncated_svd_init(&m, k, 7u, 42u);
+        CraterStatus st;
+        if (sparse) {
+            CraterCsrMatrix S;
+            crater_csr_from_dense(&V, 0.0, &S);
+            st = crater_truncated_svd_fit_csr(&m, &S);
+            crater_csr_destroy(&S);
+        } else {
+            st = crater_truncated_svd_fit(&m, &V);
+        }
+        int rc = 2;
+        if (st == CRATER_OK) {
+            rc = write_f64_bin(argv[7], m.singular_values, k) |
+                 write_f64_bin(argv[8], m.explained_variance_ratio, k);
+        }
+        crater_truncated_svd_destroy(&m);
+        free(X);
+        return rc;
+    }
+
+    /* Multi-Output Ridge: multi_ridge <Xtr> <Ytr> <n> <d> <t> <Xte> <nte> <out> */
+    if (strcmp(op, "multi_ridge") == 0) {
+        size_t tmp = 0u;
+        double *Xtr = read_f64_bin(argv[2], &tmp);
+        double *Ytr = read_f64_bin(argv[3], &tmp);
+        size_t n = (size_t)strtoull(argv[4], NULL, 10);
+        size_t d = (size_t)strtoull(argv[5], NULL, 10);
+        size_t T = (size_t)strtoull(argv[6], NULL, 10);
+        double *Xte = read_f64_bin(argv[7], &tmp);
+        size_t nte = (size_t)strtoull(argv[8], NULL, 10);
+        CraterMatrixView Vx = crater_matrix_view_make(Xtr, n, d, d);
+        CraterMatrixView Vy = crater_matrix_view_make(Ytr, n, T, T);
+        CraterMatrixView Vte = crater_matrix_view_make(Xte, nte, d, d);
+        CraterMultiOutputLinear m;
+        crater_multi_linear_init(&m, 1.5, true);
+        CraterMatrix Yp;
+        memset(&Yp, 0, sizeof(Yp));
+        CraterStatus st = crater_multi_linear_fit(&m, &Vx, &Vy, NULL);
+        if (st == CRATER_OK) st = crater_multi_linear_predict(&m, &Vte, &Yp);
+        int rc = 2;
+        if (st == CRATER_OK) {
+            double *flat = (double *)malloc(nte * T * sizeof(double));
+            for (size_t i = 0u; i < nte; ++i) {
+                memcpy(flat + i * T, Yp.data + i * Yp.stride, T * sizeof(double));
+            }
+            rc = write_f64_bin(argv[9], flat, nte * T);
+            free(flat);
+            crater_matrix_destroy(&Yp);
+        }
+        crater_multi_linear_destroy(&m);
+        free(Xtr);
+        free(Ytr);
+        free(Xte);
+        return rc;
+    }
+
+    /* ColumnTransformer: col_transformer <X> <n> <d> <out> (cols 0,1 Std, cols 2,3 MinMax, col 4 pass) */
+    if (strcmp(op, "col_transformer") == 0) {
+        size_t tmp = 0u;
+        double *X = read_f64_bin(argv[2], &tmp);
+        size_t n = (size_t)strtoull(argv[3], NULL, 10);
+        size_t d = (size_t)strtoull(argv[4], NULL, 10);
+        CraterMatrixView V = crater_matrix_view_make(X, n, d, d);
+        CraterStandardScaler ss;
+        crater_standard_scaler_init(&ss, true, true);
+        CraterMinMaxScaler mm;
+        crater_minmax_scaler_init(&mm, 0.0, 1.0);
+        CraterColumnTransformer ct;
+        crater_col_transformer_init(&ct);
+        size_t c0[2] = {0u, 1u}, c1[2] = {2u, 3u}, c2[1] = {4u};
+        crater_col_transformer_add(&ct, CRATER_CT_STANDARD_SCALER, &ss, c0, 2u);
+        crater_col_transformer_add(&ct, CRATER_CT_MINMAX_SCALER, &mm, c1, 2u);
+        crater_col_transformer_add_passthrough(&ct, c2, 1u);
+        CraterMatrix Out;
+        memset(&Out, 0, sizeof(Out));
+        CraterStatus st = crater_col_transformer_fit_transform(&ct, &V, &Out);
+        int rc = 2;
+        if (st == CRATER_OK) {
+            double *flat = (double *)malloc(n * d * sizeof(double));
+            for (size_t i = 0u; i < n; ++i) {
+                memcpy(flat + i * d, Out.data + i * Out.stride,
+                       d * sizeof(double));
+            }
+            rc = write_f64_bin(argv[5], flat, n * d);
+            free(flat);
+            crater_matrix_destroy(&Out);
+        }
+        crater_col_transformer_destroy(&ct);
+        crater_standard_scaler_destroy(&ss);
+        crater_minmax_scaler_destroy(&mm);
+        free(X);
+        return rc;
+    }
+
     fprintf(stderr, "Unknown op: %s\n", op);
     return 1;
 }
