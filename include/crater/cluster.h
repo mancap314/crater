@@ -29,6 +29,7 @@ void crater_kmeans_init(CraterKMeans *m, size_t n_clusters, size_t n_init,
                         size_t max_iter, double tol, uint64_t seed);
 void crater_kmeans_destroy(CraterKMeans *m);
 CraterStatus crater_kmeans_fit(CraterKMeans *m, const CraterMatrixView *X,
+                               const double *sample_weight,
                                int64_t *labels_out);
 CraterStatus crater_kmeans_predict(const CraterKMeans *m,
                                    const CraterMatrixView *X,

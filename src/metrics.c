@@ -14,16 +14,24 @@ static int cmp_i64_m(const void *a, const void *b) {
 
 double crater_accuracy_score(const int64_t *y_true, const int64_t *y_pred,
                              size_t n) {
+    return crater_accuracy_score_weighted(y_true, y_pred, NULL, n);
+}
+
+double crater_accuracy_score_weighted(const int64_t *y_true,
+                                      const int64_t *y_pred,
+                                      const double *sample_weight, size_t n) {
     if (!y_true || !y_pred || n == 0u) {
         return 0.0;
     }
-    size_t correct = 0u;
+    double correct = 0.0, tot = 0.0;
     for (size_t i = 0u; i < n; ++i) {
+        double w = sample_weight ? sample_weight[i] : 1.0;
+        tot += w;
         if (y_true[i] == y_pred[i]) {
-            correct++;
+            correct += w;
         }
     }
-    return (double)correct / (double)n;
+    return tot > 0.0 ? (correct / tot) : 0.0;
 }
 
 static size_t collect_unique_labels(const int64_t *a, const int64_t *b,
@@ -264,6 +272,24 @@ double crater_mse(const double *y_true, const double *y_pred, size_t n) {
     return crater_dist_sq(n, y_true, y_pred) / (double)n;
 }
 
+double crater_mse_weighted(const double *y_true, const double *y_pred,
+                           const double *sample_weight, size_t n) {
+    if (!sample_weight) {
+        return crater_mse(y_true, y_pred, n);
+    }
+    if (!y_true || !y_pred || n == 0u) {
+        return 0.0;
+    }
+    double sum = 0.0, tot = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        double w = sample_weight[i];
+        double d = y_true[i] - y_pred[i];
+        sum += w * d * d;
+        tot += w;
+    }
+    return tot > 0.0 ? (sum / tot) : 0.0;
+}
+
 double crater_rmse(const double *y_true, const double *y_pred, size_t n) {
     return sqrt(crater_mse(y_true, y_pred, n));
 }
@@ -276,20 +302,31 @@ double crater_mae(const double *y_true, const double *y_pred, size_t n) {
 }
 
 double crater_r2_score(const double *y_true, const double *y_pred, size_t n) {
+    return crater_r2_score_weighted(y_true, y_pred, NULL, n);
+}
+
+double crater_r2_score_weighted(const double *y_true, const double *y_pred,
+                                const double *sample_weight, size_t n) {
     if (!y_true || !y_pred || n == 0u) {
         return 0.0;
     }
-    double mean = 0.0;
+    double mean = 0.0, tot = 0.0;
     for (size_t i = 0u; i < n; ++i) {
-        mean += y_true[i];
+        double w = sample_weight ? sample_weight[i] : 1.0;
+        mean += w * y_true[i];
+        tot += w;
     }
-    mean /= (double)n;
+    if (!(tot > 0.0)) {
+        return 0.0;
+    }
+    mean /= tot;
     double ss_res = 0.0, ss_tot = 0.0;
     for (size_t i = 0u; i < n; ++i) {
+        double w = sample_weight ? sample_weight[i] : 1.0;
         double r = y_true[i] - y_pred[i];
         double t = y_true[i] - mean;
-        ss_res += r * r;
-        ss_tot += t * t;
+        ss_res += w * r * r;
+        ss_tot += w * t * t;
     }
     if (ss_tot == 0.0) {
         return ss_res == 0.0 ? 1.0 : 0.0;

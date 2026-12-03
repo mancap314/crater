@@ -12,6 +12,7 @@
 #include "crater/neighbors.h"
 #include "crater/pipeline.h"
 #include "crater/preprocess.h"
+#include "crater/search.h"
 #include "crater/serialize.h"
 #include "crater/svm.h"
 #include "crater/thread_pool.h"

@@ -34,7 +34,7 @@ static void test_hist_gbdt_nan_routing(void) {
     CraterHistGBDTClassifier clf;
     crater_hist_gbdt_clf_init(&clf, params);
     CraterMatrixView Xv = crater_matrix_as_view(&X);
-    TEST_ASSERT(crater_hist_gbdt_clf_fit(&clf, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_clf_fit(&clf, &Xv, y, NULL) == CRATER_OK);
 
     int64_t *pred = (int64_t *)malloc(n * sizeof(int64_t));
     TEST_ASSERT(crater_hist_gbdt_clf_predict(&clf, &Xv, pred) == CRATER_OK);
@@ -114,7 +114,7 @@ static void test_hist_gbdt_categorical_and_early_stopping(void) {
     CraterHistGBDTClassifier clf;
     crater_hist_gbdt_clf_init(&clf, params);
     CraterMatrixView Xv = crater_matrix_as_view(&X);
-    TEST_ASSERT(crater_hist_gbdt_clf_fit(&clf, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_clf_fit(&clf, &Xv, y, NULL) == CRATER_OK);
     TEST_ASSERT(clf.best_iteration > 0u && clf.best_iteration < 200u);
 
     int64_t *pred = (int64_t *)malloc(n * sizeof(int64_t));
@@ -172,7 +172,7 @@ static void test_hist_gbdt_mae_and_quantile(void) {
 
     CraterHistGBDTRegressor r_mae;
     crater_hist_gbdt_reg_init(&r_mae, pm);
-    TEST_ASSERT(crater_hist_gbdt_reg_fit(&r_mae, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_reg_fit(&r_mae, &Xv, y, NULL) == CRATER_OK);
     double *p_mae = (double *)malloc(n * sizeof(double));
     TEST_ASSERT(crater_hist_gbdt_reg_predict(&r_mae, &Xv, p_mae) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(y, p_mae, n) > 0.85);
@@ -190,8 +190,8 @@ static void test_hist_gbdt_mae_and_quantile(void) {
     CraterHistGBDTRegressor rq10, rq90;
     crater_hist_gbdt_reg_init(&rq10, pq10);
     crater_hist_gbdt_reg_init(&rq90, pq90);
-    TEST_ASSERT(crater_hist_gbdt_reg_fit(&rq10, &Xv, y) == CRATER_OK);
-    TEST_ASSERT(crater_hist_gbdt_reg_fit(&rq90, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_reg_fit(&rq10, &Xv, y, NULL) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_reg_fit(&rq90, &Xv, y, NULL) == CRATER_OK);
 
     double *p10 = (double *)malloc(n * sizeof(double));
     double *p90 = (double *)malloc(n * sizeof(double));
@@ -295,8 +295,8 @@ static void test_columnar_ingest_oob_and_importances(void) {
     CraterRandomForestClassifier rf_col, rf_den;
     crater_rf_clf_init(&rf_col, rfp);
     crater_rf_clf_init(&rf_den, rfp);
-    TEST_ASSERT(crater_rf_clf_fit_columnar(&rf_col, &colv, y_clf) == CRATER_OK);
-    TEST_ASSERT(crater_rf_clf_fit(&rf_den, &Xv, y_clf) == CRATER_OK);
+    TEST_ASSERT(crater_rf_clf_fit_columnar(&rf_col, &colv, y_clf, NULL) == CRATER_OK);
+    TEST_ASSERT(crater_rf_clf_fit(&rf_den, &Xv, y_clf, NULL) == CRATER_OK);
     TEST_ASSERT(rf_col.oob_score > 0.85);
     TEST_ASSERT_NEAR(rf_col.oob_score, rf_den.oob_score, 1e-12);
     TEST_ASSERT(rf_col.feature_importances[0] > rf_col.feature_importances[2]);
@@ -304,7 +304,7 @@ static void test_columnar_ingest_oob_and_importances(void) {
 
     CraterRandomForestRegressor rfr;
     crater_rf_reg_init(&rfr, rfp);
-    TEST_ASSERT(crater_rf_reg_fit_columnar(&rfr, &colv, y_reg) == CRATER_OK);
+    TEST_ASSERT(crater_rf_reg_fit_columnar(&rfr, &colv, y_reg, NULL) == CRATER_OK);
     TEST_ASSERT(rfr.oob_score > 0.80);
     TEST_ASSERT(rfr.feature_importances[0] > rfr.feature_importances[1]);
     TEST_ASSERT(rfr.feature_importances[1] > rfr.feature_importances[2]);
@@ -332,7 +332,7 @@ static void test_columnar_ingest_oob_and_importances(void) {
     gp.max_iter = 40u;
     gp.min_samples_leaf = 5u;
     crater_hist_gbdt_reg_init(&gb_col, gp);
-    TEST_ASSERT(crater_hist_gbdt_reg_fit_columnar(&gb_col, &colv_null, y_reg) ==
+    TEST_ASSERT(crater_hist_gbdt_reg_fit_columnar(&gb_col, &colv_null, y_reg, NULL) ==
                 CRATER_OK);
     double *gp_out = (double *)malloc(n * sizeof(double));
     TEST_ASSERT(crater_hist_gbdt_reg_predict(&gb_col, &Xv, gp_out) == CRATER_OK);
@@ -383,7 +383,7 @@ static void test_svc_platt_predict_proba(void) {
     CraterSVC svc_bin;
     crater_svc_init(&svc_bin, 1.0, CRATER_KERNEL_RBF, 0.0, 0.0, 3, 1e-3, 10000u);
     crater_svc_set_probability(&svc_bin, true);
-    TEST_ASSERT(crater_svc_fit(&svc_bin, &Xv, y_bin) == CRATER_OK);
+    TEST_ASSERT(crater_svc_fit(&svc_bin, &Xv, y_bin, NULL) == CRATER_OK);
     double *pb = (double *)malloc(n * 2u * sizeof(double));
     TEST_ASSERT(crater_svc_predict_proba(&svc_bin, &Xv, pb) == CRATER_OK);
     size_t ok_b = 0u;
@@ -401,7 +401,7 @@ static void test_svc_platt_predict_proba(void) {
     CraterSVC svc_mc;
     crater_svc_init(&svc_mc, 2.0, CRATER_KERNEL_RBF, 0.0, 0.0, 3, 1e-3, 10000u);
     crater_svc_set_probability(&svc_mc, true);
-    TEST_ASSERT(crater_svc_fit(&svc_mc, &Xv, y_mc) == CRATER_OK);
+    TEST_ASSERT(crater_svc_fit(&svc_mc, &Xv, y_mc, NULL) == CRATER_OK);
     double *pm = (double *)malloc(n * 3u * sizeof(double));
     TEST_ASSERT(crater_svc_predict_proba(&svc_mc, &Xv, pm) == CRATER_OK);
     size_t ok_m = 0u;

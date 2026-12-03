@@ -34,6 +34,7 @@ typedef struct CraterLinearSVC {
     double tol;
     size_t max_iter;
     uint64_t seed;
+    bool class_weight_balanced;
     bool fitted;
     size_t n_features;
     size_t n_classes;
@@ -46,9 +47,11 @@ typedef struct CraterLinearSVC {
 void crater_linear_svc_init(CraterLinearSVC *m, double C, CraterSvmLoss loss,
                             bool fit_intercept, double tol, size_t max_iter,
                             uint64_t seed);
+void crater_linear_svc_set_balanced(CraterLinearSVC *m, bool balanced);
 void crater_linear_svc_destroy(CraterLinearSVC *m);
 CraterStatus crater_linear_svc_fit(CraterLinearSVC *m,
-                                   const CraterMatrixView *X, const int64_t *y);
+                                   const CraterMatrixView *X, const int64_t *y,
+                                   const double *sample_weight);
 CraterStatus crater_linear_svc_decision_function(const CraterLinearSVC *m,
                                                  const CraterMatrixView *X,
                                                  double *scores_out);
@@ -80,7 +83,8 @@ void crater_linear_svr_init(CraterLinearSVR *m, double C, double epsilon,
                             size_t max_iter, uint64_t seed);
 void crater_linear_svr_destroy(CraterLinearSVR *m);
 CraterStatus crater_linear_svr_fit(CraterLinearSVR *m,
-                                   const CraterMatrixView *X, const double *y);
+                                   const CraterMatrixView *X, const double *y,
+                                   const double *sample_weight);
 CraterStatus crater_linear_svr_predict(const CraterLinearSVR *m,
                                        const CraterMatrixView *X,
                                        double *y_out);
@@ -108,6 +112,7 @@ typedef struct CraterSVC {
     size_t max_iter;
     size_t cache_mb;
     bool probability; /* enable Platt scaling (3-fold internal CV) */
+    bool class_weight_balanced;
     bool fitted;
     size_t n_features;
     size_t n_classes;
@@ -123,9 +128,10 @@ void crater_svc_init(CraterSVC *m, double C, CraterKernelType kernel,
                      double gamma, double coef0, int degree, double tol,
                      size_t max_iter);
 void crater_svc_set_probability(CraterSVC *m, bool enable);
+void crater_svc_set_balanced(CraterSVC *m, bool balanced);
 void crater_svc_destroy(CraterSVC *m);
 CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
-                            const int64_t *y);
+                            const int64_t *y, const double *sample_weight);
 CraterStatus crater_svc_decision_function(const CraterSVC *m,
                                           const CraterMatrixView *X,
                                           double *scores_out);
@@ -164,7 +170,7 @@ void crater_svr_init(CraterSVR *m, double C, double epsilon,
                      int degree, double tol, size_t max_iter);
 void crater_svr_destroy(CraterSVR *m);
 CraterStatus crater_svr_fit(CraterSVR *m, const CraterMatrixView *X,
-                            const double *y);
+                            const double *y, const double *sample_weight);
 CraterStatus crater_svr_predict(const CraterSVR *m, const CraterMatrixView *X,
                                 double *y_out);
 CraterStatus crater_svr_save(const CraterSVR *m, CraterWriter *w);

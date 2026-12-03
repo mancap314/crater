@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
         if (strcmp(op, "ols") == 0) {
             CraterLinearRegression m;
             crater_linear_reg_init(&m, true);
-            st = crater_linear_reg_fit(&m, &Vtr, ytr);
+            st = crater_linear_reg_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_linear_reg_predict(&m, &Vte, pred);
             }
@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(op, "ridge") == 0) {
             CraterRidge m;
             crater_ridge_init(&m, 1.5, true);
-            st = crater_ridge_fit(&m, &Vtr, ytr);
+            st = crater_ridge_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_ridge_predict(&m, &Vte, pred);
             }
@@ -191,7 +191,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(op, "lasso") == 0) {
             CraterLasso m;
             crater_lasso_init(&m, 0.1, true, 2000u, 1e-6);
-            st = crater_lasso_fit(&m, &Vtr, ytr);
+            st = crater_lasso_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_lasso_predict(&m, &Vte, pred);
             }
@@ -199,7 +199,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(op, "elasticnet") == 0) {
             CraterElasticNet m;
             crater_elasticnet_init(&m, 0.1, 0.5, true, 2000u, 1e-6);
-            st = crater_elasticnet_fit(&m, &Vtr, ytr);
+            st = crater_elasticnet_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_elasticnet_predict(&m, &Vte, pred);
             }
@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
             CraterLinearSVR m;
             crater_linear_svr_init(&m, 1.0, 0.1, CRATER_SVM_LOSS_L2, true, 1e-5,
                                    3000u, 42u);
-            st = crater_linear_svr_fit(&m, &Vtr, ytr);
+            st = crater_linear_svr_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_linear_svr_predict(&m, &Vte, pred);
             }
@@ -217,16 +217,21 @@ int main(int argc, char **argv) {
             CraterSVR m;
             crater_svr_init(&m, 2.0, 0.1, CRATER_KERNEL_RBF, -1.0, 0.0, 3, 1e-4,
                             0u);
-            st = crater_svr_fit(&m, &Vtr, ytr);
+            st = crater_svr_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_svr_predict(&m, &Vte, pred);
             }
             crater_svr_destroy(&m);
         } else if (strcmp(op, "dt_reg") == 0) {
-            CraterTreeParams tp = {CRATER_CRITERION_MSE, 6u, 2u, 5u, 0u, 42u};
+            CraterTreeParams tp = {.criterion = CRATER_CRITERION_MSE,
+                                   .max_depth = 6u,
+                                   .min_samples_split = 2u,
+                                   .min_samples_leaf = 5u,
+                                   .max_features = 0u,
+                                   .seed = 42u};
             CraterDecisionTreeRegressor m;
             crater_dt_reg_init(&m, tp);
-            st = crater_dt_reg_fit(&m, &Vtr, ytr);
+            st = crater_dt_reg_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_dt_reg_predict(&m, &Vte, pred);
             }
@@ -242,7 +247,7 @@ int main(int argc, char **argv) {
                                  .seed = 42u};
             CraterRandomForestRegressor m;
             crater_rf_reg_init(&m, rp);
-            st = crater_rf_reg_fit(&m, &Vtr, ytr);
+            st = crater_rf_reg_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_rf_reg_predict(&m, &Vte, pred);
             }
@@ -254,7 +259,7 @@ int main(int argc, char **argv) {
             gp.min_samples_leaf = 10u;
             CraterHistGBDTRegressor m;
             crater_hist_gbdt_reg_init(&m, gp);
-            st = crater_hist_gbdt_reg_fit(&m, &Vtr, ytr);
+            st = crater_hist_gbdt_reg_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_hist_gbdt_reg_predict(&m, &Vte, pred);
             }
@@ -299,7 +304,7 @@ int main(int argc, char **argv) {
         if (strcmp(op, "logistic") == 0) {
             CraterLogisticRegression m;
             crater_logistic_init(&m, 1.0, true, 300u, 1e-6);
-            st = crater_logistic_fit(&m, &Vtr, ytr);
+            st = crater_logistic_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_logistic_predict(&m, &Vte, pred);
             }
@@ -316,7 +321,7 @@ int main(int argc, char **argv) {
             CraterLinearSVC m;
             crater_linear_svc_init(&m, 1.0, CRATER_SVM_LOSS_L2, true, 1e-5,
                                    2000u, 42u);
-            st = crater_linear_svc_fit(&m, &Vtr, ytr);
+            st = crater_linear_svc_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_linear_svc_predict(&m, &Vte, pred);
             }
@@ -324,7 +329,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(op, "svc_rbf") == 0) {
             CraterSVC m;
             crater_svc_init(&m, 1.0, CRATER_KERNEL_RBF, -1.0, 0.0, 3, 1e-4, 0u);
-            st = crater_svc_fit(&m, &Vtr, ytr);
+            st = crater_svc_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_svc_predict(&m, &Vte, pred);
             }
@@ -338,10 +343,15 @@ int main(int argc, char **argv) {
             }
             crater_svc_destroy(&m);
         } else if (strcmp(op, "dt_clf") == 0) {
-            CraterTreeParams tp = {CRATER_CRITERION_GINI, 6u, 2u, 1u, 0u, 42u};
+            CraterTreeParams tp = {.criterion = CRATER_CRITERION_GINI,
+                                   .max_depth = 6u,
+                                   .min_samples_split = 2u,
+                                   .min_samples_leaf = 1u,
+                                   .max_features = 0u,
+                                   .seed = 42u};
             CraterDecisionTreeClassifier m;
             crater_dt_clf_init(&m, tp);
-            st = crater_dt_clf_fit(&m, &Vtr, ytr);
+            st = crater_dt_clf_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_dt_clf_predict(&m, &Vte, pred);
             }
@@ -357,7 +367,7 @@ int main(int argc, char **argv) {
                                  .seed = 42u};
             CraterRandomForestClassifier m;
             crater_rf_clf_init(&m, rp);
-            st = crater_rf_clf_fit(&m, &Vtr, ytr);
+            st = crater_rf_clf_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_rf_clf_predict(&m, &Vte, pred);
             }
@@ -369,7 +379,7 @@ int main(int argc, char **argv) {
             gp.min_samples_leaf = 10u;
             CraterHistGBDTClassifier m;
             crater_hist_gbdt_clf_init(&m, gp);
-            st = crater_hist_gbdt_clf_fit(&m, &Vtr, ytr);
+            st = crater_hist_gbdt_clf_fit(&m, &Vtr, ytr, NULL);
             if (st == CRATER_OK) {
                 st = crater_hist_gbdt_clf_predict(&m, &Vte, pred);
             }
@@ -403,7 +413,7 @@ int main(int argc, char **argv) {
         int64_t *labels = (int64_t *)calloc(n, sizeof(int64_t));
         CraterKMeans m;
         crater_kmeans_init(&m, k, 10u, 300u, 1e-4, 42u);
-        CraterStatus st = crater_kmeans_fit(&m, &V, labels);
+        CraterStatus st = crater_kmeans_fit(&m, &V, NULL, labels);
         int rc = 2;
         if (st == CRATER_OK) {
             rc = write_i64_bin(argv[6], labels, n) |

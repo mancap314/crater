@@ -1622,7 +1622,8 @@ void crater_hist_gbdt_clf_destroy(CraterHistGBDTClassifier *m) {
 static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
                                            const CraterMatrixView *Xd,
                                            const CraterColumnarView *Xc,
-                                           const int64_t *y) {
+                                           const int64_t *y,
+                                           const double *sample_weight) {
     size_t n = Xd ? Xd->n_rows : Xc->n_rows;
     size_t p = Xd ? Xd->n_cols : Xc->n_cols;
     if (!m || !y || n == 0u || p == 0u) {
@@ -1656,9 +1657,19 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
     }
     crater_label_encoder_transform(&le, y, n, y_idx);
 
+    double *eff_w = NULL;
+    st = crater_compute_clf_weights(y_idx, n, K, sample_weight,
+                                    m->params.class_weight_balanced, &eff_w);
+    if (st != CRATER_OK) {
+        free(y_idx);
+        crater_label_encoder_destroy(&le);
+        return st;
+    }
+
     BinnedDataset bd;
     st = binned_build_common(&bd, Xd, Xc, m->params.max_bins, is_cat);
     if (st != CRATER_OK) {
+        crater_aligned_free(eff_w);
         free(y_idx);
         crater_label_encoder_destroy(&le);
         return st;
@@ -1667,6 +1678,7 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
     GbdtWorkspace ws;
     st = gbdt_ws_init(&ws, n, p, m->params.max_leaf_nodes);
     if (st != CRATER_OK) {
+        crater_aligned_free(eff_w);
         binned_destroy(&bd);
         free(y_idx);
         crater_label_encoder_destroy(&le);
@@ -1683,6 +1695,7 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
                                    m->params.seed, &tr_idx, &n_tr, &va_idx,
                                    &n_va);
         if (st != CRATER_OK) {
+            crater_aligned_free(eff_w);
             gbdt_ws_destroy(&ws);
             binned_destroy(&bd);
             free(y_idx);
@@ -1711,6 +1724,7 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
         (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, n * sizeof(double));
     if (!m->classes || !m->init_scores || !m->feature_importances ||
         !m->trees || !raw || !grad || !hess) {
+        crater_aligned_free(eff_w);
         free(tr_idx);
         free(va_idx);
         crater_aligned_free(raw);
@@ -1735,14 +1749,16 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
     size_t rounds_built = 0u;
 
     if (K == 2u) {
-        size_t pos = 0u;
+        double w_pos = 0.0, w_tot = 0.0;
         for (size_t i = 0u; i < n_tr; ++i) {
             size_t r = tr_idx ? tr_idx[i] : i;
+            double wi = eff_w ? eff_w[r] : 1.0;
+            w_tot += wi;
             if (y_idx[r] == 1) {
-                pos++;
+                w_pos += wi;
             }
         }
-        double p1 = (double)pos / (double)n_tr;
+        double p1 = w_tot > 0.0 ? (w_pos / w_tot) : 0.5;
         if (p1 < 1e-12) {
             p1 = 1e-12;
         }
@@ -1756,12 +1772,13 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
         for (size_t iter = 0u; iter < m->params.max_iter; ++iter) {
             for (size_t i = 0u; i < n_tr; ++i) {
                 size_t r = tr_idx ? tr_idx[i] : i;
+                double wi = eff_w ? eff_w[r] : 1.0;
                 double z = raw[r];
                 double prob = (z >= 0.0) ? (1.0 / (1.0 + exp(-z)))
                                          : (exp(z) / (1.0 + exp(z)));
-                grad[r] = prob - (y_idx[r] == 1 ? 1.0 : 0.0);
+                grad[r] = wi * (prob - (y_idx[r] == 1 ? 1.0 : 0.0));
                 double hi = prob * (1.0 - prob);
-                hess[r] = hi > 1e-12 ? hi : 1e-12;
+                hess[r] = wi * (hi > 1e-12 ? hi : 1e-12);
             }
             st = fit_hist_tree(&bd, tr_idx, n_tr, NULL, 0u, grad, hess, NULL,
                                0.5, false, false, &m->params, &rng, &ws,
@@ -1771,14 +1788,16 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
             }
             rounds_built = iter + 1u;
             if (use_es) {
-                double vloss = 0.0;
+                double vloss = 0.0, vw = 0.0;
                 for (size_t i = 0u; i < n_va; ++i) {
                     size_t r = va_idx[i];
+                    double wi = eff_w ? eff_w[r] : 1.0;
                     double z = raw[r];
                     double l = (z > 0.0) ? (z + log1p(exp(-z))) : log1p(exp(z));
-                    vloss += l - (y_idx[r] == 1 ? z : 0.0);
+                    vloss += wi * (l - (y_idx[r] == 1 ? z : 0.0));
+                    vw += wi;
                 }
-                vloss /= (double)n_va;
+                vloss = vw > 0.0 ? (vloss / vw) : 0.0;
                 if (vloss < best_val_loss - m->params.early_stopping_tol) {
                     best_val_loss = vloss;
                     best_iter = iter + 1u;
@@ -1789,13 +1808,16 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
             }
         }
     } else {
-        size_t *cnts = (size_t *)calloc(K, sizeof(size_t));
+        double *wcnts = (double *)calloc(K, sizeof(double));
+        double w_tot = 0.0;
         for (size_t i = 0u; i < n_tr; ++i) {
             size_t r = tr_idx ? tr_idx[i] : i;
-            cnts[y_idx[r]]++;
+            double wi = eff_w ? eff_w[r] : 1.0;
+            wcnts[y_idx[r]] += wi;
+            w_tot += wi;
         }
         for (size_t c = 0u; c < K; ++c) {
-            double pc = (double)cnts[c] / (double)n_tr;
+            double pc = w_tot > 0.0 ? (wcnts[c] / w_tot) : (1.0 / (double)K);
             if (pc < 1e-12) {
                 pc = 1e-12;
             }
@@ -1804,7 +1826,7 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
                 raw[c * n + i] = m->init_scores[c];
             }
         }
-        free(cnts);
+        free(wcnts);
 
         double *probs = (double *)malloc(K * n * sizeof(double));
         if (!probs) {
@@ -1834,10 +1856,11 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
             for (size_t c = 0u; c < K; ++c) {
                 for (size_t i = 0u; i < n_tr; ++i) {
                     size_t r = tr_idx ? tr_idx[i] : i;
+                    double wi = eff_w ? eff_w[r] : 1.0;
                     double pc = probs[c * n + r];
-                    grad[r] = pc - ((int64_t)c == y_idx[r] ? 1.0 : 0.0);
+                    grad[r] = wi * (pc - ((int64_t)c == y_idx[r] ? 1.0 : 0.0));
                     double hi = pc * (1.0 - pc);
-                    hess[r] = hi > 1e-12 ? hi : 1e-12;
+                    hess[r] = wi * (hi > 1e-12 ? hi : 1e-12);
                 }
                 st = fit_hist_tree(&bd, tr_idx, n_tr, NULL, 0u, grad, hess,
                                    NULL, 0.5, false, false, &m->params, &rng,
@@ -1852,9 +1875,10 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
             }
             rounds_built = iter + 1u;
             if (use_es) {
-                double vloss = 0.0;
+                double vloss = 0.0, vw = 0.0;
                 for (size_t i = 0u; i < n_va; ++i) {
                     size_t r = va_idx[i];
+                    double wi = eff_w ? eff_w[r] : 1.0;
                     double mx = -DBL_MAX;
                     for (size_t c = 0u; c < K; ++c) {
                         if (raw[c * n + r] > mx) {
@@ -1865,9 +1889,10 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
                     for (size_t c = 0u; c < K; ++c) {
                         s += exp(raw[c * n + r] - mx);
                     }
-                    vloss += (mx + log(s)) - raw[(size_t)y_idx[r] * n + r];
+                    vloss += wi * ((mx + log(s)) - raw[(size_t)y_idx[r] * n + r]);
+                    vw += wi;
                 }
-                vloss /= (double)n_va;
+                vloss = vw > 0.0 ? (vloss / vw) : 0.0;
                 if (vloss < best_val_loss - m->params.early_stopping_tol) {
                     best_val_loss = vloss;
                     best_iter = iter + 1u;
@@ -1894,6 +1919,7 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
         m->fitted = true;
     }
 
+    crater_aligned_free(eff_w);
     free(tr_idx);
     free(va_idx);
     crater_aligned_free(raw);
@@ -1911,23 +1937,25 @@ static CraterStatus hist_gbdt_clf_fit_impl(CraterHistGBDTClassifier *m,
 
 CraterStatus crater_hist_gbdt_clf_fit(CraterHistGBDTClassifier *m,
                                       const CraterMatrixView *X,
-                                      const int64_t *y) {
+                                      const int64_t *y,
+                                      const double *sample_weight) {
     if (!X || !X->data) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_hist_gbdt_clf_fit: null X");
     }
-    return hist_gbdt_clf_fit_impl(m, X, NULL, y);
+    return hist_gbdt_clf_fit_impl(m, X, NULL, y, sample_weight);
 }
 
 CraterStatus crater_hist_gbdt_clf_fit_columnar(CraterHistGBDTClassifier *m,
                                                const CraterColumnarView *X,
-                                               const int64_t *y) {
+                                               const int64_t *y,
+                                               const double *sample_weight) {
     if (!X || !X->cols) {
         return crater_set_last_error(
             CRATER_ERR_INVALID_ARG,
             "crater_hist_gbdt_clf_fit_columnar: null X");
     }
-    return hist_gbdt_clf_fit_impl(m, NULL, X, y);
+    return hist_gbdt_clf_fit_impl(m, NULL, X, y, sample_weight);
 }
 
 typedef struct GbdtClfPredCtx {
@@ -2154,12 +2182,17 @@ static double reg_point_loss(CraterGbdtRegLoss loss, double y, double pred,
 static CraterStatus hist_gbdt_reg_fit_impl(CraterHistGBDTRegressor *m,
                                            const CraterMatrixView *Xd,
                                            const CraterColumnarView *Xc,
-                                           const double *y) {
+                                           const double *y,
+                                           const double *sample_weight) {
     size_t n = Xd ? Xd->n_rows : Xc->n_rows;
     size_t p = Xd ? Xd->n_cols : Xc->n_cols;
     if (!m || !y || n == 0u || p == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "hist_gbdt_reg_fit: invalid arguments");
+    }
+    CraterStatus wst = crater_validate_sample_weight(sample_weight, n, NULL);
+    if (wst != CRATER_OK) {
+        return wst;
     }
     CraterHistGBDTParams params = m->params;
     const uint8_t *is_cat = params.is_categorical;
@@ -2231,15 +2264,18 @@ static CraterStatus hist_gbdt_reg_fit_impl(CraterHistGBDTRegressor *m,
         }
         m->init_score = empirical_quantile(ws.leaf_res_buf, n_tr, q_alpha);
     } else {
-        double mean_y = 0.0;
+        double mean_y = 0.0, w_tot = 0.0;
         for (size_t i = 0u; i < n_tr; ++i) {
-            mean_y += y[tr_idx ? tr_idx[i] : i];
+            size_t r = tr_idx ? tr_idx[i] : i;
+            double wi = sample_weight ? sample_weight[r] : 1.0;
+            mean_y += wi * y[r];
+            w_tot += wi;
         }
-        m->init_score = mean_y / (double)n_tr;
+        m->init_score = w_tot > 0.0 ? (mean_y / w_tot) : 0.0;
     }
     for (size_t i = 0u; i < n; ++i) {
         pred[i] = m->init_score;
-        hess[i] = 1.0;
+        hess[i] = sample_weight ? sample_weight[i] : 1.0;
     }
 
     CraterRng rng;
@@ -2254,39 +2290,44 @@ static CraterStatus hist_gbdt_reg_fit_impl(CraterHistGBDTRegressor *m,
         if (loss == CRATER_GBDT_LOSS_MSE) {
             for (size_t i = 0u; i < n_tr; ++i) {
                 size_t r = tr_idx ? tr_idx[i] : i;
-                grad[r] = pred[r] - y[r];
+                double wi = sample_weight ? sample_weight[r] : 1.0;
+                grad[r] = wi * (pred[r] - y[r]);
+                hess[r] = wi;
             }
         } else if (loss == CRATER_GBDT_LOSS_HUBER) {
             for (size_t i = 0u; i < n_tr; ++i) {
                 size_t r = tr_idx ? tr_idx[i] : i;
+                double wi = sample_weight ? sample_weight[r] : 1.0;
                 double diff = pred[r] - y[r];
                 if (fabs(diff) <= delta) {
-                    grad[r] = diff;
-                    hess[r] = 1.0;
+                    grad[r] = wi * diff;
+                    hess[r] = wi;
                 } else {
-                    grad[r] = diff > 0.0 ? delta : -delta;
-                    hess[r] = 1e-6;
+                    grad[r] = wi * (diff > 0.0 ? delta : -delta);
+                    hess[r] = wi * 1e-6;
                 }
             }
         } else if (loss == CRATER_GBDT_LOSS_MAE) {
             for (size_t i = 0u; i < n_tr; ++i) {
                 size_t r = tr_idx ? tr_idx[i] : i;
+                double wi = sample_weight ? sample_weight[r] : 1.0;
                 double diff = pred[r] - y[r];
-                grad[r] = diff > 0.0 ? 1.0 : (diff < 0.0 ? -1.0 : 0.0);
-                hess[r] = 1.0;
+                grad[r] = wi * (diff > 0.0 ? 1.0 : (diff < 0.0 ? -1.0 : 0.0));
+                hess[r] = wi;
             }
         } else {
             /* QUANTILE */
             for (size_t i = 0u; i < n_tr; ++i) {
                 size_t r = tr_idx ? tr_idx[i] : i;
+                double wi = sample_weight ? sample_weight[r] : 1.0;
                 double diff = pred[r] - y[r];
-                grad[r] = diff > 0.0 ? (1.0 - q_alpha)
-                                     : (diff < 0.0 ? -q_alpha : 0.0);
-                hess[r] = 1.0;
+                grad[r] = wi * (diff > 0.0 ? (1.0 - q_alpha)
+                                           : (diff < 0.0 ? -q_alpha : 0.0));
+                hess[r] = wi;
             }
         }
 
-        bool unit_h = (loss != CRATER_GBDT_LOSS_HUBER);
+        bool unit_h = (loss != CRATER_GBDT_LOSS_HUBER) && (!sample_weight);
         st = fit_hist_tree(&bd, tr_idx, n_tr, NULL, 0u, grad, hess, y, q_alpha,
                            use_q_leaf, unit_h, &m->params, &rng, &ws,
                            &m->trees[iter], pred, m->feature_importances);
@@ -2295,12 +2336,14 @@ static CraterStatus hist_gbdt_reg_fit_impl(CraterHistGBDTRegressor *m,
         }
         rounds_built = iter + 1u;
         if (use_es) {
-            double vloss = 0.0;
+            double vloss = 0.0, vw = 0.0;
             for (size_t i = 0u; i < n_va; ++i) {
                 size_t r = va_idx[i];
-                vloss += reg_point_loss(loss, y[r], pred[r], delta, q_alpha);
+                double wi = sample_weight ? sample_weight[r] : 1.0;
+                vloss += wi * reg_point_loss(loss, y[r], pred[r], delta, q_alpha);
+                vw += wi;
             }
-            vloss /= (double)n_va;
+            vloss = vw > 0.0 ? (vloss / vw) : 0.0;
             if (vloss < best_val_loss - m->params.early_stopping_tol) {
                 best_val_loss = vloss;
                 best_iter = iter + 1u;
@@ -2339,23 +2382,25 @@ static CraterStatus hist_gbdt_reg_fit_impl(CraterHistGBDTRegressor *m,
 
 CraterStatus crater_hist_gbdt_reg_fit(CraterHistGBDTRegressor *m,
                                       const CraterMatrixView *X,
-                                      const double *y) {
+                                      const double *y,
+                                      const double *sample_weight) {
     if (!X || !X->data) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_hist_gbdt_reg_fit: null X");
     }
-    return hist_gbdt_reg_fit_impl(m, X, NULL, y);
+    return hist_gbdt_reg_fit_impl(m, X, NULL, y, sample_weight);
 }
 
 CraterStatus crater_hist_gbdt_reg_fit_columnar(CraterHistGBDTRegressor *m,
                                                const CraterColumnarView *X,
-                                               const double *y) {
+                                               const double *y,
+                                               const double *sample_weight) {
     if (!X || !X->cols) {
         return crater_set_last_error(
             CRATER_ERR_INVALID_ARG,
             "crater_hist_gbdt_reg_fit_columnar: null X");
     }
-    return hist_gbdt_reg_fit_impl(m, NULL, X, y);
+    return hist_gbdt_reg_fit_impl(m, NULL, X, y, sample_weight);
 }
 
 typedef struct GbdtRegPredCtx {

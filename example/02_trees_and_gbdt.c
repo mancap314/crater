@@ -26,10 +26,15 @@ int main(void) {
     CraterMatrixView Vte = crater_matrix_view_make(X.data + 800u * P, 200u, P, P);
 
     /* CART Decision Tree */
-    CraterTreeParams tp = {CRATER_CRITERION_GINI, 8u, 2u, 2u, 0u, 42u};
+    CraterTreeParams tp = {.criterion = CRATER_CRITERION_GINI,
+                           .max_depth = 8u,
+                           .min_samples_split = 2u,
+                           .min_samples_leaf = 2u,
+                           .max_features = 0u,
+                           .seed = 42u};
     CraterDecisionTreeClassifier dt;
     crater_dt_clf_init(&dt, tp);
-    crater_dt_clf_fit(&dt, &Vtr, y);
+    crater_dt_clf_fit(&dt, &Vtr, y, NULL);
     crater_dt_clf_predict(&dt, &Vte, pred);
     printf("DecisionTree (depth=8):      Test Accuracy = %.4f\n",
            crater_accuracy_score(y + 800u, pred, 200u));
@@ -46,7 +51,7 @@ int main(void) {
                          .seed = 42u};
     CraterRandomForestClassifier rf;
     crater_rf_clf_init(&rf, rp);
-    crater_rf_clf_fit(&rf, &Vtr, y);
+    crater_rf_clf_fit(&rf, &Vtr, y, NULL);
     crater_rf_clf_predict(&rf, &Vte, pred);
     printf("RandomForest (80 trees):     Test Accuracy = %.4f\n",
            crater_accuracy_score(y + 800u, pred, 200u));
@@ -59,7 +64,7 @@ int main(void) {
     gp.min_samples_leaf = 10u;
     CraterHistGBDTClassifier gbdt;
     crater_hist_gbdt_clf_init(&gbdt, gp);
-    crater_hist_gbdt_clf_fit(&gbdt, &Vtr, y);
+    crater_hist_gbdt_clf_fit(&gbdt, &Vtr, y, NULL);
     crater_hist_gbdt_clf_predict(&gbdt, &Vte, pred);
     printf("HistGBDT (80 iters, 3-cls):  Test Accuracy = %.4f (Macro F1 = %.4f)\n",
            crater_accuracy_score(y + 800u, pred, 200u),

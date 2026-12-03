@@ -90,6 +90,81 @@ CraterStatus crater_set_last_error(CraterStatus code, const char *fmt, ...) {
     return code;
 }
 
+CraterStatus crater_validate_sample_weight(const double *sample_weight, size_t n,
+                                           double *sum_out) {
+    if (!sample_weight) {
+        if (sum_out) {
+            *sum_out = (double)n;
+        }
+        return CRATER_OK;
+    }
+    double sum = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        double w = sample_weight[i];
+        if (!isfinite(w) || w < 0.0) {
+            return crater_set_last_error(
+                CRATER_ERR_INVALID_ARG,
+                "sample_weight[%zu] must be finite and non-negative", i);
+        }
+        sum += w;
+    }
+    if (!(sum > 0.0)) {
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "sample_weight sum must be strictly positive");
+    }
+    if (sum_out) {
+        *sum_out = sum;
+    }
+    return CRATER_OK;
+}
+
+CraterStatus crater_compute_clf_weights(const int64_t *y_idx, size_t n,
+                                        size_t n_classes,
+                                        const double *sample_weight,
+                                        bool balanced, double **out_weights) {
+    *out_weights = NULL;
+    double tot_w = 0.0;
+    CraterStatus st = crater_validate_sample_weight(sample_weight, n, &tot_w);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    if (!sample_weight && !balanced) {
+        return CRATER_OK;
+    }
+    double *w = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                               n * sizeof(double));
+    if (!w) {
+        return CRATER_ERR_OOM;
+    }
+    if (sample_weight) {
+        memcpy(w, sample_weight, n * sizeof(double));
+    } else {
+        for (size_t i = 0u; i < n; ++i) {
+            w[i] = 1.0;
+        }
+    }
+    if (balanced && n_classes > 0u) {
+        double *cw = (double *)calloc(n_classes, sizeof(double));
+        if (!cw) {
+            crater_aligned_free(w);
+            return CRATER_ERR_OOM;
+        }
+        for (size_t i = 0u; i < n; ++i) {
+            cw[y_idx[i]] += w[i];
+        }
+        for (size_t c = 0u; c < n_classes; ++c) {
+            cw[c] = (cw[c] > 0.0) ? (tot_w / ((double)n_classes * cw[c])) : 0.0;
+        }
+        for (size_t i = 0u; i < n; ++i) {
+            w[i] *= cw[y_idx[i]];
+        }
+        free(cw);
+    }
+    *out_weights = w;
+    return CRATER_OK;
+}
+
 static atomic_int g_cpu_init = 0;
 static CraterCpuFeatures g_cpu_features = {false, false, false, false, false};
 

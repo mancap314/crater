@@ -43,7 +43,7 @@ int main(void) {
     CraterLogisticRegression lr;
     crater_logistic_init(&lr, 1.0, true, 200u, 1e-5);
     CraterMatrixView Xsv = crater_matrix_as_view(&Xs);
-    crater_logistic_fit(&lr, &Xsv, y);
+    crater_logistic_fit(&lr, &Xsv, y, NULL);
 
     int64_t pred[6];
     crater_logistic_predict(&lr, &Xsv, pred);

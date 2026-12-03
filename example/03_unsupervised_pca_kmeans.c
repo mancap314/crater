@@ -36,7 +36,7 @@ int main(void) {
     CraterMatrixView Zv = crater_matrix_as_view(&Z);
     CraterKMeans km;
     crater_kmeans_init(&km, K, 10u, 200u, 1e-4, 42u);
-    crater_kmeans_fit(&km, &Zv, km_labels);
+    crater_kmeans_fit(&km, &Zv, NULL, km_labels);
     printf("KMeans (Elkan, k=3): Inertia = %.2f, ARI = %.4f, Silhouette = %.4f\n",
            km.inertia, crater_adjusted_rand_score(y_true, km_labels, N),
            crater_silhouette_score(&Zv, km_labels));

@@ -20,6 +20,9 @@ typedef enum CraterAverage {
 /* --- Classification Metrics --- */
 double crater_accuracy_score(const int64_t *y_true, const int64_t *y_pred,
                              size_t n);
+double crater_accuracy_score_weighted(const int64_t *y_true,
+                                      const int64_t *y_pred,
+                                      const double *sample_weight, size_t n);
 double crater_precision_score(const int64_t *y_true, const int64_t *y_pred,
                               size_t n, CraterAverage avg, int64_t pos_label);
 double crater_recall_score(const int64_t *y_true, const int64_t *y_pred,
@@ -49,9 +52,13 @@ CraterStatus crater_confusion_matrix(const int64_t *y_true,
 
 /* --- Regression Metrics --- */
 double crater_mse(const double *y_true, const double *y_pred, size_t n);
+double crater_mse_weighted(const double *y_true, const double *y_pred,
+                           const double *sample_weight, size_t n);
 double crater_rmse(const double *y_true, const double *y_pred, size_t n);
 double crater_mae(const double *y_true, const double *y_pred, size_t n);
 double crater_r2_score(const double *y_true, const double *y_pred, size_t n);
+double crater_r2_score_weighted(const double *y_true, const double *y_pred,
+                                const double *sample_weight, size_t n);
 double crater_explained_variance_score(const double *y_true,
                                        const double *y_pred, size_t n);
 

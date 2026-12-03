@@ -30,7 +30,7 @@ static void test_kmeans(void) {
 
     CraterKMeans km;
     crater_kmeans_init(&km, K, 5u, 200u, 1e-4, 42u);
-    TEST_ASSERT(crater_kmeans_fit(&km, &Xv, labels) == CRATER_OK);
+    TEST_ASSERT(crater_kmeans_fit(&km, &Xv, NULL, labels) == CRATER_OK);
     TEST_ASSERT_NEAR(crater_adjusted_rand_score(y_true, labels, N), 1.0, 1e-12);
     TEST_ASSERT(crater_silhouette_score(&Xv, labels) > 0.75);
     TEST_ASSERT(crater_kmeans_predict(&km, &Xv, pred) == CRATER_OK);

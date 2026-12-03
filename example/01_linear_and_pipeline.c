@@ -72,7 +72,7 @@ int main(void) {
     /* Ridge Regression + binary serialization round-trip */
     CraterRidge ridge;
     crater_ridge_init(&ridge, 1.0, true);
-    crater_ridge_fit(&ridge, &Vtr_s, y_reg_tr);
+    crater_ridge_fit(&ridge, &Vtr_s, y_reg_tr, NULL);
 
     CraterWriter w;
     crater_writer_init(&w);
@@ -90,7 +90,7 @@ int main(void) {
     /* Logistic Regression */
     CraterLogisticRegression lr;
     crater_logistic_init(&lr, 1.0, true, 200u, 1e-5);
-    crater_logistic_fit(&lr, &Vtr_s, y_cls_tr);
+    crater_logistic_fit(&lr, &Vtr_s, y_cls_tr, NULL);
     crater_logistic_predict(&lr, &Vte_s, pred_cls);
     printf("LogisticRegression: Accuracy = %.4f, F1 = %.4f\n",
            crater_accuracy_score(y_cls_te, pred_cls, n_te),

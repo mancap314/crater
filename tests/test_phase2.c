@@ -29,7 +29,7 @@ static void test_ols_ridge_lasso_enet(void) {
     /* OLS */
     CraterLinearRegression ols;
     crater_linear_reg_init(&ols, true);
-    TEST_ASSERT(crater_linear_reg_fit(&ols, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_linear_reg_fit(&ols, &Xv, y, NULL) == CRATER_OK);
     TEST_ASSERT_NEAR(ols.intercept, true_b, 0.05);
     for (size_t j = 0u; j < P; ++j) {
         TEST_ASSERT_NEAR(ols.coef[j], true_w[j], 0.05);
@@ -41,7 +41,7 @@ static void test_ols_ridge_lasso_enet(void) {
     /* Ridge + save/load */
     CraterRidge ridge;
     crater_ridge_init(&ridge, 1.0, true);
-    TEST_ASSERT(crater_ridge_fit(&ridge, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_ridge_fit(&ridge, &Xv, y, NULL) == CRATER_OK);
     TEST_ASSERT(crater_ridge_predict(&ridge, &Xv, pred) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(y, pred, N) > 0.998);
     CraterWriter w;
@@ -60,7 +60,7 @@ static void test_ols_ridge_lasso_enet(void) {
     /* Lasso recovers sparsity */
     CraterLasso lasso;
     crater_lasso_init(&lasso, 0.2, true, 1000u, 1e-6);
-    TEST_ASSERT(crater_lasso_fit(&lasso, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_lasso_fit(&lasso, &Xv, y, NULL) == CRATER_OK);
     TEST_ASSERT(fabs(lasso.coef[2]) < 1e-4);
     TEST_ASSERT(fabs(lasso.coef[4]) < 1e-4);
     TEST_ASSERT(lasso.coef[0] > 2.5);
@@ -70,7 +70,7 @@ static void test_ols_ridge_lasso_enet(void) {
     /* ElasticNet */
     CraterElasticNet enet;
     crater_elasticnet_init(&enet, 0.1, 0.5, true, 1000u, 1e-6);
-    TEST_ASSERT(crater_elasticnet_fit(&enet, &Xv, y) == CRATER_OK);
+    TEST_ASSERT(crater_elasticnet_fit(&enet, &Xv, y, NULL) == CRATER_OK);
     TEST_ASSERT(crater_elasticnet_predict(&enet, &Xv, pred) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(y, pred, N) > 0.99);
     crater_elasticnet_destroy(&enet);
@@ -98,7 +98,7 @@ static void test_logistic_binary_and_multiclass(void) {
     CraterMatrixView Xv = crater_matrix_as_view(&X);
     CraterLogisticRegression lr;
     crater_logistic_init(&lr, 1.0, true, 200u, 1e-5);
-    TEST_ASSERT(crater_logistic_fit(&lr, &Xv, yb) == CRATER_OK);
+    TEST_ASSERT(crater_logistic_fit(&lr, &Xv, yb, NULL) == CRATER_OK);
     TEST_ASSERT(crater_logistic_predict(&lr, &Xv, pred) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(yb, pred, N) > 0.98);
     TEST_ASSERT(crater_logistic_predict_proba(&lr, &Xv, proba) == CRATER_OK);
@@ -119,7 +119,7 @@ static void test_logistic_binary_and_multiclass(void) {
         }
     }
     crater_logistic_init(&lr, 1.0, true, 200u, 1e-5);
-    TEST_ASSERT(crater_logistic_fit(&lr, &Xv, ym) == CRATER_OK);
+    TEST_ASSERT(crater_logistic_fit(&lr, &Xv, ym, NULL) == CRATER_OK);
     TEST_ASSERT(crater_logistic_predict(&lr, &Xv, pred) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(ym, pred, N) > 0.98);
     crater_logistic_destroy(&lr);
@@ -148,14 +148,14 @@ static void test_svms_linear_and_kernel(void) {
 
     CraterLinearSVC lsvc;
     crater_linear_svc_init(&lsvc, 1.0, CRATER_SVM_LOSS_L2, true, 1e-4, 1000u, 42u);
-    TEST_ASSERT(crater_linear_svc_fit(&lsvc, &Xv, y_lin) == CRATER_OK);
+    TEST_ASSERT(crater_linear_svc_fit(&lsvc, &Xv, y_lin, NULL) == CRATER_OK);
     TEST_ASSERT(crater_linear_svc_predict(&lsvc, &Xv, pred) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(y_lin, pred, N) > 0.96);
     crater_linear_svc_destroy(&lsvc);
 
     CraterLinearSVR lsvr;
     crater_linear_svr_init(&lsvr, 10.0, 0.05, CRATER_SVM_LOSS_L2, true, 1e-4, 2000u, 42u);
-    TEST_ASSERT(crater_linear_svr_fit(&lsvr, &Xv, y_reg) == CRATER_OK);
+    TEST_ASSERT(crater_linear_svr_fit(&lsvr, &Xv, y_reg, NULL) == CRATER_OK);
     TEST_ASSERT(crater_linear_svr_predict(&lsvr, &Xv, pred_reg) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(y_reg, pred_reg, N) > 0.99);
     crater_linear_svr_destroy(&lsvr);
@@ -172,7 +172,7 @@ static void test_svms_linear_and_kernel(void) {
     }
     CraterSVC svc;
     crater_svc_init(&svc, 2.0, CRATER_KERNEL_RBF, -1.0, 0.0, 3, 1e-3, 0u);
-    TEST_ASSERT(crater_svc_fit(&svc, &Xv, y_xor) == CRATER_OK);
+    TEST_ASSERT(crater_svc_fit(&svc, &Xv, y_xor, NULL) == CRATER_OK);
     TEST_ASSERT(crater_svc_predict(&svc, &Xv, pred) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(y_xor, pred, N) > 0.98);
     /* Save/load SVC */
@@ -193,7 +193,7 @@ static void test_svms_linear_and_kernel(void) {
     /* Kernel SVR */
     CraterSVR svr;
     crater_svr_init(&svr, 5.0, 0.05, CRATER_KERNEL_RBF, -1.0, 0.0, 3, 1e-3, 0u);
-    TEST_ASSERT(crater_svr_fit(&svr, &Xv, y_reg) == CRATER_OK);
+    TEST_ASSERT(crater_svr_fit(&svr, &Xv, y_reg, NULL) == CRATER_OK);
     TEST_ASSERT(crater_svr_predict(&svr, &Xv, pred_reg) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(y_reg, pred_reg, N) > 0.97);
     crater_svr_destroy(&svr);

@@ -55,6 +55,14 @@ const CraterError *crater_last_error(void);
 void crater_clear_last_error(void);
 CraterStatus crater_set_last_error(CraterStatus code, const char *fmt, ...);
 
+/* Sample-weight validation and balanced class-weight computation helpers. */
+CraterStatus crater_validate_sample_weight(const double *sample_weight, size_t n,
+                                           double *sum_out);
+CraterStatus crater_compute_clf_weights(const int64_t *y_idx, size_t n,
+                                        size_t n_classes,
+                                        const double *sample_weight,
+                                        bool balanced, double **out_weights);
+
 /* Runtime CPU SIMD capability detection (thread-safe, cached). */
 typedef struct CraterCpuFeatures {
     bool sse42;

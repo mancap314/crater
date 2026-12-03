@@ -220,7 +220,7 @@ static void test_crunch_zero_copy_bridge(void) {
     CraterLogisticRegression lr;
     crater_logistic_init(&lr, 10.0, true, 200u, 1e-5);
     CraterMatrixView Xpv = crater_matrix_as_view(&Xproc);
-    TEST_ASSERT(crater_logistic_fit(&lr, &Xpv, lbl_ptr) == CRATER_OK);
+    TEST_ASSERT(crater_logistic_fit(&lr, &Xpv, lbl_ptr, NULL) == CRATER_OK);
     int64_t pred[6];
     TEST_ASSERT(crater_logistic_predict(&lr, &Xpv, pred) == CRATER_OK);
     TEST_ASSERT_NEAR(crater_accuracy_score(lbl_ptr, pred, 6u), 1.0, 1e-12);

@@ -29,6 +29,7 @@ static inline double sigmoid_stable(double z) {
 typedef struct LogisticObjCtx {
     const CraterMatrixView *X;
     const int64_t *y_idx;
+    const double *sample_weight;
     size_t n_classes;
     bool fit_intercept;
     double l2_reg; /* 1.0 / C */
@@ -54,13 +55,15 @@ static void bin_loss_worker(size_t start, size_t end, size_t worker_id,
     const double *z = ctx->scores;
     double *diff = ctx->probs;
     const int64_t *y = ctx->y_idx;
+    const double *sw = ctx->sample_weight;
     double loss = 0.0, gb = 0.0;
     for (size_t i = start; i < end; ++i) {
+        double wi = sw ? sw[i] : 1.0;
         double zi = z[i] + b;
         double yi = y[i] == 1 ? 1.0 : -1.0;
-        loss += log1pexp(-yi * zi);
+        loss += wi * log1pexp(-yi * zi);
         double pi = sigmoid_stable(zi);
-        double di = pi - (y[i] == 1 ? 1.0 : 0.0);
+        double di = wi * (pi - (y[i] == 1 ? 1.0 : 0.0));
         diff[i] = di;
         gb += di;
     }
@@ -118,7 +121,9 @@ static void multi_loss_worker(size_t start, size_t end, size_t worker_id,
     double *my_gb = ctx->t_gb + worker_id * k;
     double loss = 0.0;
 
+    const double *sweights = ctx->sample_weight;
     for (size_t i = start; i < end; ++i) {
+        double wi = sweights ? sweights[i] : 1.0;
         double *row = ctx->scores + i * k;
         double *prow = ctx->probs + i * k;
         double max_z = -1e300;
@@ -138,9 +143,9 @@ static void multi_loss_worker(size_t start, size_t end, size_t worker_id,
         }
         double inv_s = 1.0 / sum_exp;
         int64_t yi = ctx->y_idx[i];
-        loss += (max_z + log(sum_exp)) - row[yi];
+        loss += wi * ((max_z + log(sum_exp)) - row[yi]);
         for (size_t c = 0u; c < k; ++c) {
-            double d = prow[c] * inv_s - ((int64_t)c == yi ? 1.0 : 0.0);
+            double d = wi * (prow[c] * inv_s - ((int64_t)c == yi ? 1.0 : 0.0));
             prow[c] = d;
             if (ctx->fit_intercept) {
                 my_gb[c] += d;
@@ -358,6 +363,12 @@ void crater_logistic_init(CraterLogisticRegression *m, double C,
     m->tol = tol > 0.0 ? tol : 1e-4;
 }
 
+void crater_logistic_set_balanced(CraterLogisticRegression *m, bool balanced) {
+    if (m) {
+        m->class_weight_balanced = balanced;
+    }
+}
+
 void crater_logistic_destroy(CraterLogisticRegression *m) {
     if (!m) {
         return;
@@ -369,19 +380,22 @@ void crater_logistic_destroy(CraterLogisticRegression *m) {
 }
 
 CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
-                                 const CraterMatrixView *X, const int64_t *y) {
+                                 const CraterMatrixView *X, const int64_t *y,
+                                 const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u ||
         !(m->C > 0.0)) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_logistic_fit: invalid arg");
     }
     double C = m->C, tol = m->tol;
-    bool fi = m->fit_intercept;
+    bool fi = m->fit_intercept, balanced = m->class_weight_balanced;
     size_t max_iter = m->max_iter;
     crater_logistic_destroy(m);
     m->C = C;
     m->fit_intercept = fi;
     m->max_iter = max_iter;
     m->tol = tol;
+    m->class_weight_balanced = balanced;
 
     CraterLabelEncoder le;
     crater_label_encoder_init(&le);
@@ -391,7 +405,9 @@ CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
     }
     if (le.n_classes < 2u) {
         crater_label_encoder_destroy(&le);
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_logistic_fit: requires at least 2 classes");
     }
     int64_t *y_idx = (int64_t *)malloc(X->n_rows * sizeof(int64_t));
     if (!y_idx) {
@@ -399,6 +415,15 @@ CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
         return CRATER_ERR_OOM;
     }
     crater_label_encoder_transform(&le, y, X->n_rows, y_idx);
+
+    double *eff_w = NULL;
+    st = crater_compute_clf_weights(y_idx, X->n_rows, le.n_classes,
+                                    sample_weight, balanced, &eff_w);
+    if (st != CRATER_OK) {
+        free(y_idx);
+        crater_label_encoder_destroy(&le);
+        return st;
+    }
 
     size_t n = X->n_rows, p = X->n_cols, k = le.n_classes;
     size_t n_rows_coef = (k == 2u) ? 1u : k;
@@ -419,6 +444,7 @@ CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
     double *t_loss = (double *)calloc(nt, sizeof(double));
     double *t_gb = (double *)calloc(nt * n_rows_coef, sizeof(double));
     if (!theta || !scores || !probs || !W_buf || !Gw_buf || !t_loss || !t_gb) {
+        crater_aligned_free(eff_w);
         crater_aligned_free(theta);
         crater_aligned_free(scores);
         crater_aligned_free(probs);
@@ -431,8 +457,8 @@ CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
         return CRATER_ERR_OOM;
     }
 
-    LogisticObjCtx ctx = {X,      y_idx,  k,      fi,   1.0 / C, scores,
-                          probs,  W_buf,  Gw_buf, t_loss, t_gb,  nt};
+    LogisticObjCtx ctx = {X,     y_idx, eff_w,  k,      fi,   1.0 / C, scores,
+                          probs, W_buf, Gw_buf, t_loss, t_gb, nt};
     st = lbfgs_minimize(&ctx, dim, max_iter, tol, theta, &m->n_iter);
 
     if (st == CRATER_OK) {
@@ -456,6 +482,8 @@ CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
             m->fitted = true;
         }
     }
+
+    crater_aligned_free(eff_w);
 
     crater_aligned_free(theta);
     crater_aligned_free(scores);

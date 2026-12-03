@@ -153,25 +153,24 @@ static void normalize_tree_imp(double *imp, size_t p) {
     }
 }
 
-static inline double impurity_clf(const uint32_t *counts, size_t n_classes,
-                                  uint32_t n_total,
-                                  CraterTreeCriterion crit) {
-    if (n_total == 0u) {
+static inline double impurity_clf(const double *counts, size_t n_classes,
+                                  double w_total, CraterTreeCriterion crit) {
+    if (!(w_total > 0.0)) {
         return 0.0;
     }
-    double inv_n = 1.0 / (double)n_total;
+    double inv_n = 1.0 / w_total;
     if (crit == CRATER_CRITERION_GINI) {
         double sum_sq = 0.0;
         for (size_t c = 0u; c < n_classes; ++c) {
-            double p = (double)counts[c] * inv_n;
+            double p = counts[c] * inv_n;
             sum_sq += p * p;
         }
         return 1.0 - sum_sq;
     }
     double ent = 0.0;
     for (size_t c = 0u; c < n_classes; ++c) {
-        if (counts[c] > 0u) {
-            double p = (double)counts[c] * inv_n;
+        if (counts[c] > 0.0) {
+            double p = counts[c] * inv_n;
             ent -= p * log2(p);
         }
     }
@@ -233,6 +232,7 @@ typedef struct ClfBuildCtx {
     CraterDecisionTreeClassifier *m;
     const double *const *cols;
     const uint32_t *presorted_idx; /* optional n_cols x n_rows */
+    const double *sample_weight;   /* optional length n_rows */
     size_t n_rows;
     size_t n_cols;
     const int64_t *y_idx;
@@ -243,58 +243,57 @@ typedef struct ClfBuildCtx {
     uint32_t *part_buf;
     uint16_t *weight_map; /* length n_rows: multiplicity in active node */
     size_t *feat_perm;
-    uint32_t *tot_counts;
-    uint32_t *left_counts;
-    uint32_t *right_counts;
+    double *tot_counts;
+    double *left_counts;
+    double *right_counts;
     CraterStatus status;
 } ClfBuildCtx;
 
 static void eval_clf_feature_presorted(
-    const ClfBuildCtx *ctx, size_t f, size_t n_sub, size_t min_leaf,
-    double parent_imp, const uint32_t *tot, uint32_t *lc, uint32_t *rc,
-    int32_t *best_feat, double *best_thresh, double *best_gain) {
+    const ClfBuildCtx *ctx, size_t f, size_t n_sub, double w_total,
+    size_t min_leaf, double parent_imp, const double *tot, double *lc,
+    double *rc, int32_t *best_feat, double *best_thresh, double *best_gain) {
     size_t n = ctx->n_rows, K = ctx->n_classes;
     const double *col = ctx->cols[f];
     const uint32_t *ord = ctx->presorted_idx + f * n;
     const uint16_t *wmap = ctx->weight_map;
+    const double *sw = ctx->sample_weight;
 
-    memset(lc, 0, K * sizeof(uint32_t));
-    memcpy(rc, tot, K * sizeof(uint32_t));
+    memset(lc, 0, K * sizeof(double));
+    memcpy(rc, tot, K * sizeof(double));
 
     double sum_l_sq = 0.0, sum_r_sq = 0.0;
     bool is_gini = (ctx->m->params.criterion == CRATER_CRITERION_GINI);
     if (is_gini) {
         for (size_t c = 0u; c < K; ++c) {
-            sum_r_sq += (double)rc[c] * (double)rc[c];
+            sum_r_sq += rc[c] * rc[c];
         }
     }
 
     size_t nl = 0u;
+    double wl = 0.0;
     double prev_val = 0.0;
     bool have_prev = false;
 
     for (size_t i = 0u; i < n; ++i) {
         uint32_t s = ord[i];
-        uint16_t w = wmap[s];
-        if (w == 0u) {
+        uint16_t mult = wmap[s];
+        if (mult == 0u) {
             continue;
         }
         double val = col[s];
+        double wr = w_total - wl;
         if (have_prev && val > prev_val && nl >= min_leaf &&
-            (n_sub - nl) >= min_leaf) {
-            size_t nr = n_sub - nl;
+            (n_sub - nl) >= min_leaf && wl > 0.0 && wr > 0.0) {
             double imp_l, imp_r;
             if (is_gini) {
-                imp_l = 1.0 - sum_l_sq / ((double)nl * (double)nl);
-                imp_r = 1.0 - sum_r_sq / ((double)nr * (double)nr);
+                imp_l = 1.0 - sum_l_sq / (wl * wl);
+                imp_r = 1.0 - sum_r_sq / (wr * wr);
             } else {
-                imp_l = impurity_clf(lc, K, (uint32_t)nl,
-                                     CRATER_CRITERION_ENTROPY);
-                imp_r = impurity_clf(rc, K, (uint32_t)nr,
-                                     CRATER_CRITERION_ENTROPY);
+                imp_l = impurity_clf(lc, K, wl, CRATER_CRITERION_ENTROPY);
+                imp_r = impurity_clf(rc, K, wr, CRATER_CRITERION_ENTROPY);
             }
-            double gain =
-                parent_imp - ((double)nl * imp_l + (double)nr * imp_r) / (double)n_sub;
+            double gain = parent_imp - (wl * imp_l + wr * imp_r) / w_total;
             if (gain > *best_gain) {
                 *best_gain = gain;
                 *best_feat = (int32_t)f;
@@ -302,16 +301,17 @@ static void eval_clf_feature_presorted(
             }
         }
         size_t c = (size_t)ctx->y_idx[s];
+        double dw = (double)mult * (sw ? sw[s] : 1.0);
         if (is_gini) {
-            double old_l = (double)lc[c];
-            double old_r = (double)rc[c];
-            double dw = (double)w;
+            double old_l = lc[c];
+            double old_r = rc[c];
             sum_l_sq += 2.0 * old_l * dw + dw * dw;
             sum_r_sq += -2.0 * old_r * dw + dw * dw;
         }
-        lc[c] += w;
-        rc[c] -= w;
-        nl += w;
+        lc[c] += dw;
+        rc[c] -= dw;
+        wl += dw;
+        nl += mult;
         prev_val = val;
         have_prev = true;
         if (nl >= n_sub) {
@@ -324,9 +324,10 @@ typedef struct ClfParSplitCtx {
     const ClfBuildCtx *ctx;
     const uint32_t *samples;
     size_t n_sub;
+    double w_total;
     size_t min_leaf;
     double parent_imp;
-    const uint32_t *tot;
+    const double *tot;
     bool use_presort;
     int32_t *t_feat;
     double *t_thresh;
@@ -338,8 +339,8 @@ static void clf_par_split_worker(size_t f0, size_t f1, size_t worker_id,
     ClfParSplitCtx *pctx = (ClfParSplitCtx *)ctx_ptr;
     const ClfBuildCtx *ctx = pctx->ctx;
     size_t K = ctx->n_classes;
-    uint32_t *lc = (uint32_t *)malloc(K * sizeof(uint32_t));
-    uint32_t *rc = (uint32_t *)malloc(K * sizeof(uint32_t));
+    double *lc = (double *)malloc(K * sizeof(double));
+    double *rc = (double *)malloc(K * sizeof(double));
     ValIdx *vi = pctx->use_presort
                      ? NULL
                      : (ValIdx *)malloc(pctx->n_sub * sizeof(ValIdx));
@@ -353,13 +354,14 @@ static void clf_par_split_worker(size_t f0, size_t f1, size_t worker_id,
     int32_t bf = pctx->t_feat[worker_id];
     double bt = pctx->t_thresh[worker_id];
     double bg = pctx->t_gain[worker_id];
+    const double *sw = ctx->sample_weight;
 
     for (size_t fi = f0; fi < f1; ++fi) {
         size_t f = ctx->feat_perm[fi];
         if (pctx->use_presort) {
-            eval_clf_feature_presorted(ctx, f, pctx->n_sub, pctx->min_leaf,
-                                       pctx->parent_imp, pctx->tot, lc, rc, &bf,
-                                       &bt, &bg);
+            eval_clf_feature_presorted(ctx, f, pctx->n_sub, pctx->w_total,
+                                       pctx->min_leaf, pctx->parent_imp,
+                                       pctx->tot, lc, rc, &bf, &bt, &bg);
         } else {
             const double *col = ctx->cols[f];
             for (size_t i = 0u; i < pctx->n_sub; ++i) {
@@ -371,39 +373,44 @@ static void clf_par_split_worker(size_t f0, size_t f1, size_t worker_id,
             if (vi[0].val == vi[pctx->n_sub - 1u].val) {
                 continue;
             }
-            memset(lc, 0, K * sizeof(uint32_t));
-            memcpy(rc, pctx->tot, K * sizeof(uint32_t));
+            memset(lc, 0, K * sizeof(double));
+            memcpy(rc, pctx->tot, K * sizeof(double));
             bool is_gini = (ctx->m->params.criterion == CRATER_CRITERION_GINI);
             double sum_l_sq = 0.0, sum_r_sq = 0.0;
             if (is_gini) {
                 for (size_t c = 0u; c < K; ++c) {
-                    sum_r_sq += (double)rc[c] * (double)rc[c];
+                    sum_r_sq += rc[c] * rc[c];
                 }
             }
+            double wl = 0.0;
             for (size_t i = 0u; i + 1u < pctx->n_sub; ++i) {
-                size_t c = (size_t)ctx->y_idx[vi[i].idx];
+                uint32_t s = vi[i].idx;
+                size_t c = (size_t)ctx->y_idx[s];
+                double dw = sw ? sw[s] : 1.0;
                 if (is_gini) {
-                    sum_l_sq += 2.0 * (double)lc[c] + 1.0;
-                    sum_r_sq += -2.0 * (double)rc[c] + 1.0;
+                    sum_l_sq += 2.0 * lc[c] * dw + dw * dw;
+                    sum_r_sq += -2.0 * rc[c] * dw + dw * dw;
                 }
-                lc[c]++;
-                rc[c]--;
+                lc[c] += dw;
+                rc[c] -= dw;
+                wl += dw;
                 size_t nl = i + 1u, nr = pctx->n_sub - nl;
+                double wr = pctx->w_total - wl;
                 if (nl < pctx->min_leaf || nr < pctx->min_leaf ||
+                    !(wl > 0.0) || !(wr > 0.0) ||
                     vi[i].val == vi[i + 1u].val) {
                     continue;
                 }
                 double imp_l = is_gini
-                                   ? (1.0 - sum_l_sq / ((double)nl * (double)nl))
-                                   : impurity_clf(lc, K, (uint32_t)nl,
+                                   ? (1.0 - sum_l_sq / (wl * wl))
+                                   : impurity_clf(lc, K, wl,
                                                   CRATER_CRITERION_ENTROPY);
                 double imp_r = is_gini
-                                   ? (1.0 - sum_r_sq / ((double)nr * (double)nr))
-                                   : impurity_clf(rc, K, (uint32_t)nr,
+                                   ? (1.0 - sum_r_sq / (wr * wr))
+                                   : impurity_clf(rc, K, wr,
                                                   CRATER_CRITERION_ENTROPY);
                 double gain = pctx->parent_imp -
-                              ((double)nl * imp_l + (double)nr * imp_r) /
-                                  (double)pctx->n_sub;
+                              (wl * imp_l + wr * imp_r) / pctx->w_total;
                 if (gain > bg) {
                     bg = gain;
                     bf = (int32_t)f;
@@ -440,10 +447,15 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
     nd->proba_offset = 0u;
 
     size_t K = ctx->n_classes;
-    uint32_t *tot = ctx->tot_counts;
-    memset(tot, 0, K * sizeof(uint32_t));
+    const double *sw = ctx->sample_weight;
+    double *tot = ctx->tot_counts;
+    memset(tot, 0, K * sizeof(double));
+    double w_total = 0.0;
     for (size_t i = 0u; i < n_sub; ++i) {
-        tot[ctx->y_idx[samples[i]]]++;
+        uint32_t s = samples[i];
+        double wi = sw ? sw[s] : 1.0;
+        tot[ctx->y_idx[s]] += wi;
+        w_total += wi;
     }
     size_t best_cls = 0u;
     for (size_t c = 1u; c < K; ++c) {
@@ -454,14 +466,14 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
     nd->value = (double)best_cls;
 
     double parent_imp =
-        impurity_clf(tot, K, (uint32_t)n_sub, ctx->m->params.criterion);
+        impurity_clf(tot, K, w_total, ctx->m->params.criterion);
     size_t min_split = ctx->m->params.min_samples_split >= 2u
                            ? ctx->m->params.min_samples_split
                            : 2u;
     size_t min_leaf =
         ctx->m->params.min_samples_leaf >= 1u ? ctx->m->params.min_samples_leaf : 1u;
-    bool is_leaf = (parent_imp <= 1e-12) || (n_sub < min_split) ||
-                   (n_sub < 2u * min_leaf) ||
+    bool is_leaf = !(w_total > 0.0) || (parent_imp <= 1e-12) ||
+                   (n_sub < min_split) || (n_sub < 2u * min_leaf) ||
                    (ctx->m->params.max_depth > 0u &&
                     depth >= ctx->m->params.max_depth);
 
@@ -472,10 +484,10 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
         }
         nd = &ctx->m->nodes[node_id];
         nd->proba_offset = ctx->m->n_proba_entries;
-        double inv_n = 1.0 / (double)n_sub;
+        double inv_w = w_total > 0.0 ? (1.0 / w_total) : (1.0 / (double)K);
         for (size_t c = 0u; c < K; ++c) {
             ctx->m->leaf_probas[ctx->m->n_proba_entries++] =
-                (double)tot[c] * inv_n;
+                w_total > 0.0 ? (tot[c] * inv_w) : inv_w;
         }
         return node_id;
     }
@@ -515,8 +527,9 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
                 tt[t] = 0.0;
                 tg[t] = 1e-12;
             }
-            ClfParSplitCtx pctx = {ctx, samples,     n_sub, min_leaf, parent_imp,
-                                   tot, use_presort, tf,    tt,       tg};
+            ClfParSplitCtx pctx = {ctx, samples, n_sub,       w_total, min_leaf,
+                                   parent_imp,   tot,         use_presort,
+                                   tf,  tt,      tg};
             crater_pool_parallel_for(crater_global_pool(), n_try, 1u,
                                      clf_par_split_worker, &pctx);
             for (size_t t = 0u; t < nt; ++t) {
@@ -538,13 +551,13 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
     }
 
     {
-        uint32_t *lc = ctx->left_counts;
-        uint32_t *rc = ctx->right_counts;
+        double *lc = ctx->left_counts;
+        double *rc = ctx->right_counts;
         for (size_t fi = 0u; fi < n_try; ++fi) {
             size_t f = ctx->feat_perm[fi];
             if (use_presort) {
-                eval_clf_feature_presorted(ctx, f, n_sub, min_leaf, parent_imp,
-                                           tot, lc, rc, &best_feat,
+                eval_clf_feature_presorted(ctx, f, n_sub, w_total, min_leaf,
+                                           parent_imp, tot, lc, rc, &best_feat,
                                            &best_thresh, &best_gain);
                 continue;
             }
@@ -558,39 +571,44 @@ static int32_t build_clf_node(ClfBuildCtx *ctx, uint32_t *samples, size_t n_sub,
             if (ctx->vi_buf[0].val == ctx->vi_buf[n_sub - 1u].val) {
                 continue;
             }
-            memset(lc, 0, K * sizeof(uint32_t));
-            memcpy(rc, tot, K * sizeof(uint32_t));
+            memset(lc, 0, K * sizeof(double));
+            memcpy(rc, tot, K * sizeof(double));
             bool is_gini = (ctx->m->params.criterion == CRATER_CRITERION_GINI);
             double sum_l_sq = 0.0, sum_r_sq = 0.0;
             if (is_gini) {
                 for (size_t c = 0u; c < K; ++c) {
-                    sum_r_sq += (double)rc[c] * (double)rc[c];
+                    sum_r_sq += rc[c] * rc[c];
                 }
             }
+            double wl = 0.0;
             for (size_t i = 0u; i + 1u < n_sub; ++i) {
-                size_t c = (size_t)ctx->y_idx[ctx->vi_buf[i].idx];
+                uint32_t s = ctx->vi_buf[i].idx;
+                size_t c = (size_t)ctx->y_idx[s];
+                double dw = sw ? sw[s] : 1.0;
                 if (is_gini) {
-                    sum_l_sq += 2.0 * (double)lc[c] + 1.0;
-                    sum_r_sq += -2.0 * (double)rc[c] + 1.0;
+                    sum_l_sq += 2.0 * lc[c] * dw + dw * dw;
+                    sum_r_sq += -2.0 * rc[c] * dw + dw * dw;
                 }
-                lc[c]++;
-                rc[c]--;
+                lc[c] += dw;
+                rc[c] -= dw;
+                wl += dw;
                 size_t nl = i + 1u, nr = n_sub - nl;
-                if (nl < min_leaf || nr < min_leaf ||
+                double wr = w_total - wl;
+                if (nl < min_leaf || nr < min_leaf || !(wl > 0.0) ||
+                    !(wr > 0.0) ||
                     ctx->vi_buf[i].val == ctx->vi_buf[i + 1u].val) {
                     continue;
                 }
                 double imp_l = is_gini
-                                   ? (1.0 - sum_l_sq / ((double)nl * (double)nl))
-                                   : impurity_clf(lc, K, (uint32_t)nl,
+                                   ? (1.0 - sum_l_sq / (wl * wl))
+                                   : impurity_clf(lc, K, wl,
                                                   CRATER_CRITERION_ENTROPY);
                 double imp_r = is_gini
-                                   ? (1.0 - sum_r_sq / ((double)nr * (double)nr))
-                                   : impurity_clf(rc, K, (uint32_t)nr,
+                                   ? (1.0 - sum_r_sq / (wr * wr))
+                                   : impurity_clf(rc, K, wr,
                                                   CRATER_CRITERION_ENTROPY);
                 double gain =
-                    parent_imp -
-                    ((double)nl * imp_l + (double)nr * imp_r) / (double)n_sub;
+                    parent_imp - (wl * imp_l + wr * imp_r) / w_total;
                 if (gain > best_gain) {
                     best_gain = gain;
                     best_feat = (int32_t)f;
@@ -609,10 +627,10 @@ split_found:
         }
         nd = &ctx->m->nodes[node_id];
         nd->proba_offset = ctx->m->n_proba_entries;
-        double inv_n = 1.0 / (double)n_sub;
+        double inv_w = w_total > 0.0 ? (1.0 / w_total) : (1.0 / (double)K);
         for (size_t c = 0u; c < K; ++c) {
             ctx->m->leaf_probas[ctx->m->n_proba_entries++] =
-                (double)tot[c] * inv_n;
+                w_total > 0.0 ? (tot[c] * inv_w) : inv_w;
         }
         return node_id;
     }
@@ -636,16 +654,16 @@ split_found:
         }
         nd = &ctx->m->nodes[node_id];
         nd->proba_offset = ctx->m->n_proba_entries;
-        double inv_n = 1.0 / (double)n_sub;
+        double inv_w = w_total > 0.0 ? (1.0 / w_total) : (1.0 / (double)K);
         for (size_t c = 0u; c < K; ++c) {
             ctx->m->leaf_probas[ctx->m->n_proba_entries++] =
-                (double)tot[c] * inv_n;
+                w_total > 0.0 ? (tot[c] * inv_w) : inv_w;
         }
         return node_id;
     }
 
     if (ctx->m->feature_importances) {
-        ctx->m->feature_importances[best_feat] += (double)n_sub * best_gain;
+        ctx->m->feature_importances[best_feat] += w_total * best_gain;
     }
 
     int32_t left_id = build_clf_node(ctx, samples, nl, depth + 1u);
@@ -688,7 +706,7 @@ CraterStatus crater_dt_clf_fit_columns(
     CraterDecisionTreeClassifier *m, const double *const *cols, size_t n_rows,
     size_t n_cols, const int64_t *y_idx, size_t n_classes,
     const int64_t *classes, const uint32_t *sample_indices, size_t n_sub,
-    const uint32_t *presorted_idx) {
+    const uint32_t *presorted_idx, const double *sample_weight) {
     if (!m || !cols || !y_idx || !classes || n_rows == 0u || n_cols == 0u ||
         n_classes == 0u || n_sub == 0u) {
         return CRATER_ERR_INVALID_ARG;
@@ -708,9 +726,9 @@ CraterStatus crater_dt_clf_fit_columns(
     uint16_t *wmap =
         presorted_idx ? (uint16_t *)malloc(n_rows * sizeof(uint16_t)) : NULL;
     size_t *feat_perm = (size_t *)malloc(n_cols * sizeof(size_t));
-    uint32_t *tot_c = (uint32_t *)malloc(n_classes * sizeof(uint32_t));
-    uint32_t *left_c = (uint32_t *)malloc(n_classes * sizeof(uint32_t));
-    uint32_t *right_c = (uint32_t *)malloc(n_classes * sizeof(uint32_t));
+    double *tot_c = (double *)malloc(n_classes * sizeof(double));
+    double *left_c = (double *)malloc(n_classes * sizeof(double));
+    double *right_c = (double *)malloc(n_classes * sizeof(double));
     if (!m->classes || !m->feature_importances || !samples || !vi_buf ||
         !part_buf || (presorted_idx && !wmap) || !feat_perm || !tot_c ||
         !left_c || !right_c) {
@@ -746,6 +764,7 @@ CraterStatus crater_dt_clf_fit_columns(
     ctx.m = m;
     ctx.cols = cols;
     ctx.presorted_idx = presorted_idx;
+    ctx.sample_weight = sample_weight;
     ctx.n_rows = n_rows;
     ctx.n_cols = n_cols;
     ctx.y_idx = y_idx;
@@ -783,7 +802,8 @@ CraterStatus crater_dt_clf_fit_columns(
 
 CraterStatus crater_dt_clf_fit_columnar(CraterDecisionTreeClassifier *m,
                                         const CraterColumnarView *X,
-                                        const int64_t *y) {
+                                        const int64_t *y,
+                                        const double *sample_weight) {
     if (!m || !X || !X->cols || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_dt_clf_fit_columnar: invalid arg");
@@ -800,13 +820,23 @@ CraterStatus crater_dt_clf_fit_columnar(CraterDecisionTreeClassifier *m,
         return CRATER_ERR_OOM;
     }
     crater_label_encoder_transform(&le, y, X->n_rows, y_idx);
+    double *eff_w = NULL;
+    st = crater_compute_clf_weights(y_idx, X->n_rows, le.n_classes,
+                                    sample_weight,
+                                    m->params.class_weight_balanced, &eff_w);
+    if (st != CRATER_OK) {
+        free(y_idx);
+        crater_label_encoder_destroy(&le);
+        return st;
+    }
     uint32_t *presorted = NULL;
     if (X->n_rows >= 256u) {
         crater_tree_presort_columns(X->cols, X->n_rows, X->n_cols, &presorted);
     }
     st = crater_dt_clf_fit_columns(m, X->cols, X->n_rows, X->n_cols, y_idx,
                                    le.n_classes, le.classes, NULL, X->n_rows,
-                                   presorted);
+                                   presorted, eff_w);
+    crater_aligned_free(eff_w);
     free(presorted);
     free(y_idx);
     crater_label_encoder_destroy(&le);
@@ -814,7 +844,8 @@ CraterStatus crater_dt_clf_fit_columnar(CraterDecisionTreeClassifier *m,
 }
 
 CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
-                               const CraterMatrixView *X, const int64_t *y) {
+                               const CraterMatrixView *X, const int64_t *y,
+                               const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_dt_clf_fit: invalid arg");
@@ -836,7 +867,7 @@ CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
                                .n_cols = X->n_cols,
                                .cols = cols,
                                .validities = NULL};
-    st = crater_dt_clf_fit_columnar(m, &view, y);
+    st = crater_dt_clf_fit_columnar(m, &view, y, sample_weight);
     free(cols);
     crater_matrix_destroy(&Xt);
     return st;
@@ -1006,6 +1037,7 @@ typedef struct RegBuildCtx {
     CraterDecisionTreeRegressor *m;
     const double *const *cols;
     const uint32_t *presorted_idx;
+    const double *sample_weight;
     size_t n_rows;
     size_t n_cols;
     const double *y;
@@ -1019,40 +1051,43 @@ typedef struct RegBuildCtx {
 } RegBuildCtx;
 
 static void eval_reg_feature_presorted(const RegBuildCtx *ctx, size_t f,
-                                       size_t n_sub, size_t min_leaf,
-                                       double mean_y, int32_t *best_feat,
-                                       double *best_thresh,
+                                       size_t n_sub, double w_total,
+                                       size_t min_leaf, double mean_y,
+                                       int32_t *best_feat, double *best_thresh,
                                        double *best_proxy) {
     size_t n = ctx->n_rows;
     const double *col = ctx->cols[f];
     const uint32_t *ord = ctx->presorted_idx + f * n;
     const uint16_t *wmap = ctx->weight_map;
+    const double *sw = ctx->sample_weight;
 
     size_t nl = 0u;
+    double wl = 0.0;
     double sum_l = 0.0;
     double prev_val = 0.0;
     bool have_prev = false;
 
     for (size_t i = 0u; i < n; ++i) {
         uint32_t s = ord[i];
-        uint16_t w = wmap[s];
-        if (w == 0u) {
+        uint16_t mult = wmap[s];
+        if (mult == 0u) {
             continue;
         }
         double val = col[s];
+        double wr = w_total - wl;
         if (have_prev && val > prev_val && nl >= min_leaf &&
-            (n_sub - nl) >= min_leaf) {
-            size_t nr = n_sub - nl;
-            double proxy =
-                (sum_l * sum_l) * (double)n_sub / ((double)nl * (double)nr);
+            (n_sub - nl) >= min_leaf && wl > 0.0 && wr > 0.0) {
+            double proxy = (sum_l * sum_l) * w_total / (wl * wr);
             if (proxy > *best_proxy) {
                 *best_proxy = proxy;
                 *best_feat = (int32_t)f;
                 *best_thresh = 0.5 * (prev_val + val);
             }
         }
-        sum_l += (double)w * (ctx->y[s] - mean_y);
-        nl += w;
+        double dw = (double)mult * (sw ? sw[s] : 1.0);
+        sum_l += dw * (ctx->y[s] - mean_y);
+        wl += dw;
+        nl += mult;
         prev_val = val;
         have_prev = true;
         if (nl >= n_sub) {
@@ -1079,17 +1114,23 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
     nd->threshold = 0.0;
     nd->proba_offset = 0u;
 
-    double sum_y = 0.0;
+    const double *sw = ctx->sample_weight;
+    double sum_y = 0.0, w_total = 0.0;
     for (size_t i = 0u; i < n_sub; ++i) {
-        sum_y += ctx->y[samples[i]];
+        uint32_t s = samples[i];
+        double wi = sw ? sw[s] : 1.0;
+        sum_y += wi * ctx->y[s];
+        w_total += wi;
     }
-    double mean_y = sum_y / (double)n_sub;
+    double mean_y = w_total > 0.0 ? (sum_y / w_total) : 0.0;
     nd->value = mean_y;
 
     double sum_sq_centered = 0.0;
     for (size_t i = 0u; i < n_sub; ++i) {
-        double d = ctx->y[samples[i]] - mean_y;
-        sum_sq_centered += d * d;
+        uint32_t s = samples[i];
+        double wi = sw ? sw[s] : 1.0;
+        double d = ctx->y[s] - mean_y;
+        sum_sq_centered += wi * d * d;
     }
 
     size_t min_split = ctx->m->params.min_samples_split >= 2u
@@ -1097,8 +1138,8 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
                            : 2u;
     size_t min_leaf =
         ctx->m->params.min_samples_leaf >= 1u ? ctx->m->params.min_samples_leaf : 1u;
-    if (sum_sq_centered <= 1e-12 * (double)n_sub || n_sub < min_split ||
-        n_sub < 2u * min_leaf ||
+    if (!(w_total > 0.0) || sum_sq_centered <= 1e-12 * w_total ||
+        n_sub < min_split || n_sub < 2u * min_leaf ||
         (ctx->m->params.max_depth > 0u && depth >= ctx->m->params.max_depth)) {
         return node_id;
     }
@@ -1129,7 +1170,7 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
     for (size_t fi = 0u; fi < n_try; ++fi) {
         size_t f = ctx->feat_perm[fi];
         if (use_presort) {
-            eval_reg_feature_presorted(ctx, f, n_sub, min_leaf, mean_y,
+            eval_reg_feature_presorted(ctx, f, n_sub, w_total, min_leaf, mean_y,
                                        &best_feat, &best_thresh, &best_proxy);
             continue;
         }
@@ -1143,16 +1184,19 @@ static int32_t build_reg_node(RegBuildCtx *ctx, uint32_t *samples, size_t n_sub,
         if (ctx->vi_buf[0].val == ctx->vi_buf[n_sub - 1u].val) {
             continue;
         }
-        double sum_l = 0.0;
+        double sum_l = 0.0, wl = 0.0;
         for (size_t i = 0u; i + 1u < n_sub; ++i) {
-            sum_l += ctx->y[ctx->vi_buf[i].idx] - mean_y;
+            uint32_t s = ctx->vi_buf[i].idx;
+            double wi = sw ? sw[s] : 1.0;
+            sum_l += wi * (ctx->y[s] - mean_y);
+            wl += wi;
             size_t nl = i + 1u, nr = n_sub - nl;
-            if (nl < min_leaf || nr < min_leaf ||
+            double wr = w_total - wl;
+            if (nl < min_leaf || nr < min_leaf || !(wl > 0.0) || !(wr > 0.0) ||
                 ctx->vi_buf[i].val == ctx->vi_buf[i + 1u].val) {
                 continue;
             }
-            double proxy =
-                (sum_l * sum_l) * (double)n_sub / ((double)nl * (double)nr);
+            double proxy = (sum_l * sum_l) * w_total / (wl * wr);
             if (proxy > best_proxy) {
                 best_proxy = proxy;
                 best_feat = (int32_t)f;
@@ -1223,7 +1267,7 @@ void crater_dt_reg_destroy(CraterDecisionTreeRegressor *m) {
 CraterStatus crater_dt_reg_fit_columns(
     CraterDecisionTreeRegressor *m, const double *const *cols, size_t n_rows,
     size_t n_cols, const double *y, const uint32_t *sample_indices,
-    size_t n_sub, const uint32_t *presorted_idx) {
+    size_t n_sub, const uint32_t *presorted_idx, const double *sample_weight) {
     if (!m || !cols || !y || n_rows == 0u || n_cols == 0u || n_sub == 0u) {
         return CRATER_ERR_INVALID_ARG;
     }
@@ -1270,6 +1314,7 @@ CraterStatus crater_dt_reg_fit_columns(
     ctx.m = m;
     ctx.cols = cols;
     ctx.presorted_idx = presorted_idx;
+    ctx.sample_weight = sample_weight;
     ctx.n_rows = n_rows;
     ctx.n_cols = n_cols;
     ctx.y = y;
@@ -1300,10 +1345,16 @@ CraterStatus crater_dt_reg_fit_columns(
 
 CraterStatus crater_dt_reg_fit_columnar(CraterDecisionTreeRegressor *m,
                                         const CraterColumnarView *X,
-                                        const double *y) {
+                                        const double *y,
+                                        const double *sample_weight) {
     if (!m || !X || !X->cols || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_dt_reg_fit_columnar: invalid arg");
+    }
+    CraterStatus wst =
+        crater_validate_sample_weight(sample_weight, X->n_rows, NULL);
+    if (wst != CRATER_OK) {
+        return wst;
     }
     uint32_t *presorted = NULL;
     if (X->n_rows >= 256u) {
@@ -1311,13 +1362,14 @@ CraterStatus crater_dt_reg_fit_columnar(CraterDecisionTreeRegressor *m,
     }
     CraterStatus st = crater_dt_reg_fit_columns(m, X->cols, X->n_rows,
                                                 X->n_cols, y, NULL, X->n_rows,
-                                                presorted);
+                                                presorted, sample_weight);
     free(presorted);
     return st;
 }
 
 CraterStatus crater_dt_reg_fit(CraterDecisionTreeRegressor *m,
-                               const CraterMatrixView *X, const double *y) {
+                               const CraterMatrixView *X, const double *y,
+                               const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_dt_reg_fit: invalid arg");
@@ -1339,7 +1391,7 @@ CraterStatus crater_dt_reg_fit(CraterDecisionTreeRegressor *m,
                                .n_cols = X->n_cols,
                                .cols = cols,
                                .validities = NULL};
-    st = crater_dt_reg_fit_columnar(m, &view, y);
+    st = crater_dt_reg_fit_columnar(m, &view, y, sample_weight);
     free(cols);
     crater_matrix_destroy(&Xt);
     return st;

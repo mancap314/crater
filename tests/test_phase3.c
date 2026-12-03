@@ -33,7 +33,7 @@ static void test_cart_clf_and_reg(void) {
                            .seed = 42u};
     CraterDecisionTreeClassifier dt;
     crater_dt_clf_init(&dt, tp);
-    TEST_ASSERT(crater_dt_clf_fit(&dt, &Xv, yc) == CRATER_OK);
+    TEST_ASSERT(crater_dt_clf_fit(&dt, &Xv, yc, NULL) == CRATER_OK);
     TEST_ASSERT(crater_dt_clf_predict(&dt, &Xv, predc) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(yc, predc, N) > 0.96);
 
@@ -55,7 +55,7 @@ static void test_cart_clf_and_reg(void) {
     /* CART Regressor */
     CraterDecisionTreeRegressor dtr;
     crater_dt_reg_init(&dtr, tp);
-    TEST_ASSERT(crater_dt_reg_fit(&dtr, &Xv, yr) == CRATER_OK);
+    TEST_ASSERT(crater_dt_reg_fit(&dtr, &Xv, yr, NULL) == CRATER_OK);
     TEST_ASSERT(crater_dt_reg_predict(&dtr, &Xv, predr) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(yr, predr, N) > 0.90);
     crater_dt_reg_destroy(&dtr);
@@ -91,7 +91,7 @@ static void test_random_forest(void) {
                          .seed = 123u};
     CraterRandomForestClassifier rfc;
     crater_rf_clf_init(&rfc, rp);
-    TEST_ASSERT(crater_rf_clf_fit(&rfc, &Xv, yc) == CRATER_OK);
+    TEST_ASSERT(crater_rf_clf_fit(&rfc, &Xv, yc, NULL) == CRATER_OK);
     TEST_ASSERT(crater_rf_clf_predict(&rfc, &Xv, predc) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(yc, predc, N) > 0.95);
 
@@ -112,7 +112,7 @@ static void test_random_forest(void) {
     rp.max_depth = 0u;
     CraterRandomForestRegressor rfr;
     crater_rf_reg_init(&rfr, rp);
-    TEST_ASSERT(crater_rf_reg_fit(&rfr, &Xv, yr) == CRATER_OK);
+    TEST_ASSERT(crater_rf_reg_fit(&rfr, &Xv, yr, NULL) == CRATER_OK);
     TEST_ASSERT(crater_rf_reg_predict(&rfr, &Xv, predr) == CRATER_OK);
     double rf_r2 = crater_r2_score(yr, predr, N);
     TEST_ASSERT(rf_r2 > 0.90);
@@ -151,7 +151,7 @@ static void test_hist_gbdt(void) {
     /* Binary classifier */
     CraterHistGBDTClassifier gbc;
     crater_hist_gbdt_clf_init(&gbc, gp);
-    TEST_ASSERT(crater_hist_gbdt_clf_fit(&gbc, &Xv, yb) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_clf_fit(&gbc, &Xv, yb, NULL) == CRATER_OK);
     TEST_ASSERT(crater_hist_gbdt_clf_predict(&gbc, &Xv, predc) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(yb, predc, N) > 0.96);
 
@@ -172,7 +172,7 @@ static void test_hist_gbdt(void) {
 
     /* 3-class classifier */
     crater_hist_gbdt_clf_init(&gbc, gp);
-    TEST_ASSERT(crater_hist_gbdt_clf_fit(&gbc, &Xv, ym) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_clf_fit(&gbc, &Xv, ym, NULL) == CRATER_OK);
     TEST_ASSERT(crater_hist_gbdt_clf_predict(&gbc, &Xv, predc) == CRATER_OK);
     TEST_ASSERT(crater_accuracy_score(ym, predc, N) > 0.95);
     crater_hist_gbdt_clf_destroy(&gbc);
@@ -180,7 +180,7 @@ static void test_hist_gbdt(void) {
     /* Regressor */
     CraterHistGBDTRegressor gbr;
     crater_hist_gbdt_reg_init(&gbr, gp);
-    TEST_ASSERT(crater_hist_gbdt_reg_fit(&gbr, &Xv, yr) == CRATER_OK);
+    TEST_ASSERT(crater_hist_gbdt_reg_fit(&gbr, &Xv, yr, NULL) == CRATER_OK);
     TEST_ASSERT(crater_hist_gbdt_reg_predict(&gbr, &Xv, predr) == CRATER_OK);
     TEST_ASSERT(crater_r2_score(yr, predr, N) > 0.96);
     crater_hist_gbdt_reg_destroy(&gbr);

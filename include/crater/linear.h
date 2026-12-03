@@ -26,7 +26,8 @@ typedef struct CraterLinearRegression {
 void crater_linear_reg_init(CraterLinearRegression *m, bool fit_intercept);
 void crater_linear_reg_destroy(CraterLinearRegression *m);
 CraterStatus crater_linear_reg_fit(CraterLinearRegression *m,
-                                   const CraterMatrixView *X, const double *y);
+                                   const CraterMatrixView *X, const double *y,
+                                   const double *sample_weight);
 CraterStatus crater_linear_reg_predict(const CraterLinearRegression *m,
                                        const CraterMatrixView *X,
                                        double *y_out);
@@ -49,7 +50,7 @@ typedef struct CraterRidge {
 void crater_ridge_init(CraterRidge *m, double alpha, bool fit_intercept);
 void crater_ridge_destroy(CraterRidge *m);
 CraterStatus crater_ridge_fit(CraterRidge *m, const CraterMatrixView *X,
-                              const double *y);
+                              const double *y, const double *sample_weight);
 CraterStatus crater_ridge_predict(const CraterRidge *m,
                                   const CraterMatrixView *X, double *y_out);
 CraterStatus crater_ridge_save(const CraterRidge *m, CraterWriter *w);
@@ -74,7 +75,7 @@ void crater_lasso_init(CraterLasso *m, double alpha, bool fit_intercept,
                        size_t max_iter, double tol);
 void crater_lasso_destroy(CraterLasso *m);
 CraterStatus crater_lasso_fit(CraterLasso *m, const CraterMatrixView *X,
-                              const double *y);
+                              const double *y, const double *sample_weight);
 CraterStatus crater_lasso_predict(const CraterLasso *m,
                                   const CraterMatrixView *X, double *y_out);
 CraterStatus crater_lasso_save(const CraterLasso *m, CraterWriter *w);
@@ -103,7 +104,8 @@ void crater_elasticnet_init(CraterElasticNet *m, double alpha, double l1_ratio,
                             bool fit_intercept, size_t max_iter, double tol);
 void crater_elasticnet_destroy(CraterElasticNet *m);
 CraterStatus crater_elasticnet_fit(CraterElasticNet *m,
-                                   const CraterMatrixView *X, const double *y);
+                                   const CraterMatrixView *X, const double *y,
+                                   const double *sample_weight);
 CraterStatus crater_elasticnet_predict(const CraterElasticNet *m,
                                        const CraterMatrixView *X,
                                        double *y_out);
@@ -120,6 +122,7 @@ typedef struct CraterLogisticRegression {
     bool fit_intercept;
     size_t max_iter;
     double tol;
+    bool class_weight_balanced;
     bool fitted;
     size_t n_features;
     size_t n_classes;
@@ -133,9 +136,11 @@ typedef struct CraterLogisticRegression {
 
 void crater_logistic_init(CraterLogisticRegression *m, double C,
                           bool fit_intercept, size_t max_iter, double tol);
+void crater_logistic_set_balanced(CraterLogisticRegression *m, bool balanced);
 void crater_logistic_destroy(CraterLogisticRegression *m);
 CraterStatus crater_logistic_fit(CraterLogisticRegression *m,
-                                 const CraterMatrixView *X, const int64_t *y);
+                                 const CraterMatrixView *X, const int64_t *y,
+                                 const double *sample_weight);
 CraterStatus crater_logistic_predict_proba(const CraterLogisticRegression *m,
                                            const CraterMatrixView *X,
                                            double *proba_out);

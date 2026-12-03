@@ -387,7 +387,7 @@ static inline CraterStatus crater_crunch_hist_gbdt_clf_fit(
     size_t y_len = 0u;
     st = crater_crunch_i64_view(tbl, target_col, &y_ptr, NULL, &y_len);
     if (st == CRATER_OK && y_len == tbl->n_rows) {
-        st = crater_hist_gbdt_clf_fit_columnar(m, &cv.view, y_ptr);
+        st = crater_hist_gbdt_clf_fit_columnar(m, &cv.view, y_ptr, NULL);
     } else {
         int64_t *y_tmp = (int64_t *)malloc(tbl->n_rows * sizeof(int64_t));
         if (!y_tmp) {
@@ -395,7 +395,7 @@ static inline CraterStatus crater_crunch_hist_gbdt_clf_fit(
         } else {
             st = crater_crunch_extract_target_i64(tbl, target_col, y_tmp);
             if (st == CRATER_OK) {
-                st = crater_hist_gbdt_clf_fit_columnar(m, &cv.view, y_tmp);
+                st = crater_hist_gbdt_clf_fit_columnar(m, &cv.view, y_tmp, NULL);
             }
             free(y_tmp);
         }
@@ -418,7 +418,7 @@ static inline CraterStatus crater_crunch_hist_gbdt_reg_fit(
     size_t y_len = 0u;
     st = crater_crunch_f64_view(tbl, target_col, &y_ptr, NULL, &y_len);
     if (st == CRATER_OK && y_len == tbl->n_rows) {
-        st = crater_hist_gbdt_reg_fit_columnar(m, &cv.view, y_ptr);
+        st = crater_hist_gbdt_reg_fit_columnar(m, &cv.view, y_ptr, NULL);
     } else {
         double *y_tmp = (double *)malloc(tbl->n_rows * sizeof(double));
         if (!y_tmp) {
@@ -426,7 +426,7 @@ static inline CraterStatus crater_crunch_hist_gbdt_reg_fit(
         } else {
             st = crater_crunch_extract_target_f64(tbl, target_col, y_tmp);
             if (st == CRATER_OK) {
-                st = crater_hist_gbdt_reg_fit_columnar(m, &cv.view, y_tmp);
+                st = crater_hist_gbdt_reg_fit_columnar(m, &cv.view, y_tmp, NULL);
             }
             free(y_tmp);
         }
@@ -451,7 +451,7 @@ static inline CraterStatus crater_crunch_rf_clf_fit(
     size_t y_len = 0u;
     st = crater_crunch_i64_view(tbl, target_col, &y_ptr, NULL, &y_len);
     if (st == CRATER_OK && y_len == tbl->n_rows) {
-        st = crater_rf_clf_fit_columnar(m, &cv.view, y_ptr);
+        st = crater_rf_clf_fit_columnar(m, &cv.view, y_ptr, NULL);
     } else {
         int64_t *y_tmp = (int64_t *)malloc(tbl->n_rows * sizeof(int64_t));
         if (!y_tmp) {
@@ -459,7 +459,7 @@ static inline CraterStatus crater_crunch_rf_clf_fit(
         } else {
             st = crater_crunch_extract_target_i64(tbl, target_col, y_tmp);
             if (st == CRATER_OK) {
-                st = crater_rf_clf_fit_columnar(m, &cv.view, y_tmp);
+                st = crater_rf_clf_fit_columnar(m, &cv.view, y_tmp, NULL);
             }
             free(y_tmp);
         }
@@ -482,7 +482,7 @@ static inline CraterStatus crater_crunch_rf_reg_fit(
     size_t y_len = 0u;
     st = crater_crunch_f64_view(tbl, target_col, &y_ptr, NULL, &y_len);
     if (st == CRATER_OK && y_len == tbl->n_rows) {
-        st = crater_rf_reg_fit_columnar(m, &cv.view, y_ptr);
+        st = crater_rf_reg_fit_columnar(m, &cv.view, y_ptr, NULL);
     } else {
         double *y_tmp = (double *)malloc(tbl->n_rows * sizeof(double));
         if (!y_tmp) {
@@ -490,7 +490,7 @@ static inline CraterStatus crater_crunch_rf_reg_fit(
         } else {
             st = crater_crunch_extract_target_f64(tbl, target_col, y_tmp);
             if (st == CRATER_OK) {
-                st = crater_rf_reg_fit_columnar(m, &cv.view, y_tmp);
+                st = crater_rf_reg_fit_columnar(m, &cv.view, y_tmp, NULL);
             }
             free(y_tmp);
         }

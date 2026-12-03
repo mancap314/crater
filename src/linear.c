@@ -102,11 +102,19 @@ static bool compute_centered_gram_nocopy(const CraterMatrixView *X,
 }
 
 static CraterStatus center_xy(const CraterMatrixView *X, const double *y,
-                              bool fit_intercept, CraterMatrix *Xc,
-                              double **yc_out, double *x_mean,
-                              double *y_mean_out) {
+                              const double *sample_weight, bool fit_intercept,
+                              CraterMatrix *Xc, double **yc_out, double *x_mean,
+                              double *y_mean_out, double *sum_w_out) {
     size_t n = X->n_rows, p = X->n_cols;
-    CraterStatus st = crater_matrix_init(Xc, n, p);
+    double sum_w = 0.0;
+    CraterStatus st = crater_validate_sample_weight(sample_weight, n, &sum_w);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    if (sum_w_out) {
+        *sum_w_out = sum_w;
+    }
+    st = crater_matrix_init(Xc, n, p);
     if (st != CRATER_OK) {
         return st;
     }
@@ -117,29 +125,52 @@ static CraterStatus center_xy(const CraterMatrixView *X, const double *y,
         return CRATER_ERR_OOM;
     }
     if (fit_intercept) {
-        compute_col_means(X, x_mean);
         double ym = 0.0;
-        for (size_t i = 0u; i < n; ++i) {
-            ym += y[i];
+        if (!sample_weight) {
+            compute_col_means(X, x_mean);
+            for (size_t i = 0u; i < n; ++i) {
+                ym += y[i];
+            }
+            ym /= (double)n;
+        } else {
+            memset(x_mean, 0, p * sizeof(double));
+            for (size_t i = 0u; i < n; ++i) {
+                double wi = sample_weight[i];
+                if (wi > 0.0) {
+                    crater_daxpy(p, wi, X->data + i * X->stride, x_mean);
+                    ym += wi * y[i];
+                }
+            }
+            crater_dscal(p, 1.0 / sum_w, x_mean);
+            ym /= sum_w;
         }
-        ym /= (double)n;
         *y_mean_out = ym;
         for (size_t i = 0u; i < n; ++i) {
             const double *src = X->data + i * X->stride;
             double *dst = Xc->data + i * Xc->stride;
+            double sw = sample_weight ? sqrt(sample_weight[i]) : 1.0;
             for (size_t j = 0u; j < p; ++j) {
-                dst[j] = src[j] - x_mean[j];
+                dst[j] = sw * (src[j] - x_mean[j]);
             }
-            yc[i] = y[i] - ym;
+            yc[i] = sw * (y[i] - ym);
         }
     } else {
         memset(x_mean, 0, p * sizeof(double));
         *y_mean_out = 0.0;
         for (size_t i = 0u; i < n; ++i) {
-            memcpy(Xc->data + i * Xc->stride, X->data + i * X->stride,
-                   p * sizeof(double));
+            const double *src = X->data + i * X->stride;
+            double *dst = Xc->data + i * Xc->stride;
+            if (!sample_weight) {
+                memcpy(dst, src, p * sizeof(double));
+                yc[i] = y[i];
+            } else {
+                double sw = sqrt(sample_weight[i]);
+                for (size_t j = 0u; j < p; ++j) {
+                    dst[j] = sw * src[j];
+                }
+                yc[i] = sw * y[i];
+            }
         }
-        memcpy(yc, y, n * sizeof(double));
     }
     *yc_out = yc;
     return CRATER_OK;
@@ -182,9 +213,15 @@ void crater_linear_reg_destroy(CraterLinearRegression *m) {
 }
 
 CraterStatus crater_linear_reg_fit(CraterLinearRegression *m,
-                                   const CraterMatrixView *X, const double *y) {
+                                   const CraterMatrixView *X, const double *y,
+                                   const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_linear_reg_fit: invalid arg");
+    }
+    CraterStatus wst = crater_validate_sample_weight(sample_weight, X->n_rows, NULL);
+    if (wst != CRATER_OK) {
+        return wst;
     }
     bool fi = m->fit_intercept;
     crater_linear_reg_destroy(m);
@@ -200,10 +237,10 @@ CraterStatus crater_linear_reg_fit(CraterLinearRegression *m,
         return CRATER_ERR_OOM;
     }
 
-    /* Zero-copy Gram fast path when n >= p */
+    /* Zero-copy Gram fast path when unweighted and n >= p */
     bool solved = false;
     double y_mean = 0.0;
-    if (n >= p) {
+    if (!sample_weight && n >= p) {
         double *G =
             (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, p * p * sizeof(double));
         double *rhs =
@@ -229,7 +266,8 @@ CraterStatus crater_linear_reg_fit(CraterLinearRegression *m,
     if (!solved) {
         CraterMatrix Xc;
         double *yc = NULL;
-        CraterStatus st = center_xy(X, y, fi, &Xc, &yc, x_mean, &y_mean);
+        CraterStatus st =
+            center_xy(X, y, sample_weight, fi, &Xc, &yc, x_mean, &y_mean, NULL);
         if (st != CRATER_OK) {
             crater_aligned_free(x_mean);
             crater_linear_reg_destroy(m);
@@ -337,10 +375,15 @@ void crater_ridge_destroy(CraterRidge *m) {
 }
 
 CraterStatus crater_ridge_fit(CraterRidge *m, const CraterMatrixView *X,
-                              const double *y) {
+                              const double *y, const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u ||
         m->alpha < 0.0) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_ridge_fit: invalid arg");
+    }
+    CraterStatus wst = crater_validate_sample_weight(sample_weight, X->n_rows, NULL);
+    if (wst != CRATER_OK) {
+        return wst;
     }
     double alpha = m->alpha;
     bool fi = m->fit_intercept;
@@ -361,7 +404,7 @@ CraterStatus crater_ridge_fit(CraterRidge *m, const CraterMatrixView *X,
     double y_mean = 0.0;
     CraterStatus st = CRATER_OK;
     bool solved = false;
-    if (n >= p && alpha > 0.0) {
+    if (!sample_weight && n >= p && alpha > 0.0) {
         double *G =
             (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, p * p * sizeof(double));
         double *rhs =
@@ -383,7 +426,7 @@ CraterStatus crater_ridge_fit(CraterRidge *m, const CraterMatrixView *X,
     if (!solved) {
         CraterMatrix Xc;
         double *yc = NULL;
-        st = center_xy(X, y, fi, &Xc, &yc, x_mean, &y_mean);
+        st = center_xy(X, y, sample_weight, fi, &Xc, &yc, x_mean, &y_mean, NULL);
         if (st != CRATER_OK) {
             crater_aligned_free(x_mean);
             crater_ridge_destroy(m);
@@ -511,25 +554,31 @@ static inline double soft_threshold(double x, double thr) {
 }
 
 static CraterStatus cd_elasticnet_fit(const CraterMatrixView *X,
-                                      const double *y, double alpha,
+                                      const double *y,
+                                      const double *sample_weight, double alpha,
                                       double l1_ratio, bool fit_intercept,
                                       size_t max_iter, double tol, double *w,
                                       double *intercept_out,
                                       size_t *n_iter_out) {
     size_t n = X->n_rows, p = X->n_cols;
+    double sum_w = 0.0;
+    CraterStatus wst = crater_validate_sample_weight(sample_weight, n, &sum_w);
+    if (wst != CRATER_OK) {
+        return wst;
+    }
     double *x_mean =
         (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, p * sizeof(double));
     if (!x_mean) {
         return CRATER_ERR_OOM;
     }
     memset(w, 0, p * sizeof(double));
-    double l1_reg = (double)n * alpha * l1_ratio;
-    double l2_reg = (double)n * alpha * (1.0 - l1_ratio);
+    double l1_reg = sum_w * alpha * l1_ratio;
+    double l2_reg = sum_w * alpha * (1.0 - l1_ratio);
     size_t iters = 0u;
     double y_mean = 0.0;
 
     if (p <= 1024u && n > p) {
-        /* Zero-copy Gram-matrix coordinate descent: O(p) per coordinate update! */
+        /* Gram-matrix coordinate descent: O(p) per coordinate update! */
         double *G =
             (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, p * p * sizeof(double));
         double *xty =
@@ -544,12 +593,13 @@ static CraterStatus cd_elasticnet_fit(const CraterMatrixView *X,
             return CRATER_ERR_OOM;
         }
         double y_norm2 = 0.0;
-        if (!compute_centered_gram_nocopy(X, y, fit_intercept, x_mean, &y_mean,
+        if (sample_weight ||
+            !compute_centered_gram_nocopy(X, y, fit_intercept, x_mean, &y_mean,
                                           G, xty, &y_norm2)) {
             CraterMatrix Xc;
             double *yc = NULL;
-            CraterStatus st =
-                center_xy(X, y, fit_intercept, &Xc, &yc, x_mean, &y_mean);
+            CraterStatus st = center_xy(X, y, sample_weight, fit_intercept, &Xc,
+                                        &yc, x_mean, &y_mean, NULL);
             if (st != CRATER_OK) {
                 crater_aligned_free(G);
                 crater_aligned_free(xty);
@@ -645,7 +695,8 @@ static CraterStatus cd_elasticnet_fit(const CraterMatrixView *X,
 
     CraterMatrix Xc;
     double *yc = NULL;
-    CraterStatus st = center_xy(X, y, fit_intercept, &Xc, &yc, x_mean, &y_mean);
+    CraterStatus st = center_xy(X, y, sample_weight, fit_intercept, &Xc, &yc,
+                                x_mean, &y_mean, NULL);
     if (st != CRATER_OK) {
         crater_aligned_free(x_mean);
         return st;
@@ -746,7 +797,7 @@ void crater_lasso_destroy(CraterLasso *m) {
 }
 
 CraterStatus crater_lasso_fit(CraterLasso *m, const CraterMatrixView *X,
-                              const double *y) {
+                              const double *y, const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u ||
         m->alpha < 0.0) {
         return CRATER_ERR_INVALID_ARG;
@@ -765,8 +816,9 @@ CraterStatus crater_lasso_fit(CraterLasso *m, const CraterMatrixView *X,
     if (!m->coef) {
         return CRATER_ERR_OOM;
     }
-    CraterStatus st = cd_elasticnet_fit(X, y, alpha, 1.0, fi, max_iter, tol,
-                                        m->coef, &m->intercept, &m->n_iter);
+    CraterStatus st =
+        cd_elasticnet_fit(X, y, sample_weight, alpha, 1.0, fi, max_iter, tol,
+                          m->coef, &m->intercept, &m->n_iter);
     if (st == CRATER_OK) {
         m->fitted = true;
     } else {
@@ -840,7 +892,8 @@ void crater_elasticnet_destroy(CraterElasticNet *m) {
 }
 
 CraterStatus crater_elasticnet_fit(CraterElasticNet *m,
-                                   const CraterMatrixView *X, const double *y) {
+                                   const CraterMatrixView *X, const double *y,
+                                   const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u ||
         m->alpha < 0.0 || m->l1_ratio < 0.0 || m->l1_ratio > 1.0) {
         return CRATER_ERR_INVALID_ARG;
@@ -860,8 +913,9 @@ CraterStatus crater_elasticnet_fit(CraterElasticNet *m,
     if (!m->coef) {
         return CRATER_ERR_OOM;
     }
-    CraterStatus st = cd_elasticnet_fit(X, y, alpha, l1r, fi, max_iter, tol,
-                                        m->coef, &m->intercept, &m->n_iter);
+    CraterStatus st =
+        cd_elasticnet_fit(X, y, sample_weight, alpha, l1r, fi, max_iter, tol,
+                          m->coef, &m->intercept, &m->n_iter);
     if (st == CRATER_OK) {
         m->fitted = true;
     } else {

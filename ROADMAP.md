@@ -106,11 +106,11 @@ A pure C11 classical machine learning library with dual math backend (zero-depen
 - [x] Write Phase 10 unit & integration tests and verify under Release + ASan/UBSan.
 
 ## Phase 11 (M3): Sample/Class Weights, Full Serializable `CraterPipeline` & `GridSearchCV`
-- [ ] Add nullable `const double *sample_weight` parameter to `fit` functions across Linear/Ridge/Lasso/ElasticNet/Logistic, SVMs, CART, Random Forest, HistGBDT, k-Means, and weighted metrics, plus balanced `class_weight` support.
-- [ ] Upgrade `CraterPipeline` to attach a final estimator (`fit`, `predict`, `predict_proba`) with single-artifact `crater_pipeline_save`/`load`.
-- [ ] Implement `CraterColumnTransformer` for mixed numeric & categorical column transforms.
-- [ ] Implement parallel `CraterGridSearchCV` & `CraterRandomizedSearchCV` (`include/crater/search.h`, `src/search.c`).
-- [ ] Write Phase 11 unit tests and verify under Release + ASan/UBSan.
+- [x] Add nullable `const double *sample_weight` parameter to `fit` functions across Linear/Ridge/Lasso/ElasticNet/Logistic, SVMs, CART, Random Forest, HistGBDT, k-Means, and weighted metrics, plus balanced `class_weight` support.
+- [x] Upgrade `CraterPipeline` to attach a final estimator (`fit`, `predict`, `predict_proba`) with single-artifact `crater_pipeline_save`/`load`.
+- [x] Implement `CraterColumnTransformer` for mixed numeric & categorical column transforms.
+- [x] Implement parallel `CraterGridSearchCV` & `CraterRandomizedSearchCV` (`include/crater/search.h`, `src/search.c`).
+- [x] Write Phase 11 unit tests and verify under Release + ASan/UBSan.
 
 ## Phase 12 (M4): Sparse CSR Support & Additional Classical Estimators
 - [ ] Implement `CraterCsrMatrix` (`include/crater/sparse.h`, `src/sparse.c`) with AVX2 sparse-dense BLAS and sparse fit/predict paths (Ridge, Lasso, ElasticNet, Logistic, LinearSVC/SVR, TruncatedSVD, sparse OneHotEncoder).

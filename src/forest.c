@@ -43,6 +43,7 @@ typedef struct RfClfFitCtx {
     CraterRandomForestClassifier *m;
     const double *const *cols;
     const uint32_t *presorted;
+    const double *sample_weight;
     size_t n_rows;
     size_t n_cols;
     const int64_t *y_idx;
@@ -105,7 +106,8 @@ static void rf_clf_worker(size_t start, size_t end, size_t worker_id,
         crater_dt_clf_init(&m->trees[t], tp);
         CraterStatus st = crater_dt_clf_fit_columns(
             &m->trees[t], ctx->cols, n, ctx->n_cols, ctx->y_idx, K, m->classes,
-            m->params.bootstrap ? boot : NULL, n, ctx->presorted);
+            m->params.bootstrap ? boot : NULL, n, ctx->presorted,
+            ctx->sample_weight);
         if (st != CRATER_OK) {
             atomic_store(&ctx->err, (int)st);
             break;
@@ -139,7 +141,8 @@ static void rf_clf_worker(size_t start, size_t end, size_t worker_id,
 
 CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
                                         const CraterColumnarView *X,
-                                        const int64_t *y) {
+                                        const int64_t *y,
+                                        const double *sample_weight) {
     if (!m || !X || !X->cols || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_rf_clf_fit_columnar: invalid arg");
@@ -164,6 +167,16 @@ CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
     }
     crater_label_encoder_transform(&le, y, X->n_rows, y_idx);
 
+    double *eff_w = NULL;
+    st = crater_compute_clf_weights(y_idx, X->n_rows, le.n_classes,
+                                    sample_weight,
+                                    m->params.class_weight_balanced, &eff_w);
+    if (st != CRATER_OK) {
+        free(y_idx);
+        crater_label_encoder_destroy(&le);
+        return st;
+    }
+
     size_t n = X->n_rows, p = X->n_cols, K = le.n_classes;
     m->n_features = p;
     m->n_classes = K;
@@ -174,6 +187,7 @@ CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
     m->trees = (CraterDecisionTreeClassifier *)calloc(
         m->params.n_estimators, sizeof(CraterDecisionTreeClassifier));
     if (!m->classes || !m->feature_importances || !m->trees) {
+        crater_aligned_free(eff_w);
         free(y_idx);
         crater_label_encoder_destroy(&le);
         crater_rf_clf_destroy(m);
@@ -198,6 +212,7 @@ CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
         t_oob_proba = (double *)calloc(nt * n * K, sizeof(double));
         t_oob_count = (uint32_t *)calloc(nt * n, sizeof(uint32_t));
         if (!t_oob_proba || !t_oob_count) {
+            crater_aligned_free(eff_w);
             free(t_oob_proba);
             free(t_oob_count);
             free(y_idx);
@@ -210,13 +225,14 @@ CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
     if (n >= 256u) {
         crater_tree_presort_columns(X->cols, n, p, &presorted);
     }
-    RfClfFitCtx ctx = {m,        X->cols,     presorted, n, p, y_idx,
-                       max_feat, t_oob_proba, t_oob_count, 0};
+    RfClfFitCtx ctx = {m,        X->cols,     presorted, eff_w,       n, p,
+                       y_idx,    max_feat,    t_oob_proba, t_oob_count, 0};
     atomic_init(&ctx.err, (int)CRATER_OK);
     crater_pool_parallel_for(crater_global_pool(), m->params.n_estimators, 1u,
                              rf_clf_worker, &ctx);
 
     st = (CraterStatus)atomic_load(&ctx.err);
+    crater_aligned_free(eff_w);
     free(presorted);
 
     if (st == CRATER_OK) {
@@ -282,7 +298,8 @@ CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
 }
 
 CraterStatus crater_rf_clf_fit(CraterRandomForestClassifier *m,
-                               const CraterMatrixView *X, const int64_t *y) {
+                               const CraterMatrixView *X, const int64_t *y,
+                               const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_rf_clf_fit: invalid arg");
@@ -304,7 +321,7 @@ CraterStatus crater_rf_clf_fit(CraterRandomForestClassifier *m,
                                .n_cols = X->n_cols,
                                .cols = cols,
                                .validities = NULL};
-    st = crater_rf_clf_fit_columnar(m, &view, y);
+    st = crater_rf_clf_fit_columnar(m, &view, y, sample_weight);
     free(cols);
     crater_matrix_destroy(&Xt);
     return st;
@@ -512,6 +529,7 @@ typedef struct RfRegFitCtx {
     CraterRandomForestRegressor *m;
     const double *const *cols;
     const uint32_t *presorted;
+    const double *sample_weight;
     size_t n_rows;
     size_t n_cols;
     const double *y;
@@ -572,7 +590,8 @@ static void rf_reg_worker(size_t start, size_t end, size_t worker_id,
         crater_dt_reg_init(&m->trees[t], tp);
         CraterStatus st = crater_dt_reg_fit_columns(
             &m->trees[t], ctx->cols, n, ctx->n_cols, ctx->y,
-            m->params.bootstrap ? boot : NULL, n, ctx->presorted);
+            m->params.bootstrap ? boot : NULL, n, ctx->presorted,
+            ctx->sample_weight);
         if (st != CRATER_OK) {
             atomic_store(&ctx->err, (int)st);
             break;
@@ -601,10 +620,16 @@ static void rf_reg_worker(size_t start, size_t end, size_t worker_id,
 
 CraterStatus crater_rf_reg_fit_columnar(CraterRandomForestRegressor *m,
                                         const CraterColumnarView *X,
-                                        const double *y) {
+                                        const double *y,
+                                        const double *sample_weight) {
     if (!m || !X || !X->cols || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_rf_reg_fit_columnar: invalid arg");
+    }
+    CraterStatus wst =
+        crater_validate_sample_weight(sample_weight, X->n_rows, NULL);
+    if (wst != CRATER_OK) {
+        return wst;
     }
     CraterRFParams params = m->params;
     crater_rf_reg_destroy(m);
@@ -644,7 +669,7 @@ CraterStatus crater_rf_reg_fit_columnar(CraterRandomForestRegressor *m,
     if (n >= 256u) {
         crater_tree_presort_columns(X->cols, n, p, &presorted);
     }
-    RfRegFitCtx ctx = {m,        X->cols,   presorted, n, p, y,
+    RfRegFitCtx ctx = {m,        X->cols,   presorted, sample_weight, n, p, y,
                        max_feat, t_oob_sum, t_oob_count, 0};
     atomic_init(&ctx.err, (int)CRATER_OK);
     crater_pool_parallel_for(crater_global_pool(), m->params.n_estimators, 1u,
@@ -719,7 +744,8 @@ CraterStatus crater_rf_reg_fit_columnar(CraterRandomForestRegressor *m,
 }
 
 CraterStatus crater_rf_reg_fit(CraterRandomForestRegressor *m,
-                               const CraterMatrixView *X, const double *y) {
+                               const CraterMatrixView *X, const double *y,
+                               const double *sample_weight) {
     if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u) {
         return crater_set_last_error(CRATER_ERR_INVALID_ARG,
                                      "crater_rf_reg_fit: invalid arg");
@@ -741,7 +767,7 @@ CraterStatus crater_rf_reg_fit(CraterRandomForestRegressor *m,
                                .n_cols = X->n_cols,
                                .cols = cols,
                                .validities = NULL};
-    st = crater_rf_reg_fit_columnar(m, &view, y);
+    st = crater_rf_reg_fit_columnar(m, &view, y, sample_weight);
     free(cols);
     crater_matrix_destroy(&Xt);
     return st;

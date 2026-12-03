@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
             BENCH_RUN(runs, {
                 CraterLinearRegression m;
                 crater_linear_reg_init(&m, true);
-                crater_linear_reg_fit(&m, &V, y);
+                crater_linear_reg_fit(&m, &V, y, NULL);
                 crater_linear_reg_predict(&m, &V, pred);
                 crater_linear_reg_destroy(&m);
             });
@@ -117,7 +117,7 @@ int main(int argc, char **argv) {
             BENCH_RUN(runs, {
                 CraterRidge m;
                 crater_ridge_init(&m, 1.0, true);
-                crater_ridge_fit(&m, &V, y);
+                crater_ridge_fit(&m, &V, y, NULL);
                 crater_ridge_predict(&m, &V, pred);
                 crater_ridge_destroy(&m);
             });
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
             BENCH_RUN(runs, {
                 CraterLasso m;
                 crater_lasso_init(&m, 0.05, true, 1000u, 1e-4);
-                crater_lasso_fit(&m, &V, y);
+                crater_lasso_fit(&m, &V, y, NULL);
                 crater_lasso_predict(&m, &V, pred);
                 crater_lasso_destroy(&m);
             });
@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
             BENCH_RUN(runs, {
                 CraterElasticNet m;
                 crater_elasticnet_init(&m, 0.05, 0.5, true, 1000u, 1e-4);
-                crater_elasticnet_fit(&m, &V, y);
+                crater_elasticnet_fit(&m, &V, y, NULL);
                 crater_elasticnet_predict(&m, &V, pred);
                 crater_elasticnet_destroy(&m);
             });
@@ -169,7 +169,7 @@ int main(int argc, char **argv) {
             BENCH_RUN(runs, {
                 CraterLogisticRegression m;
                 crater_logistic_init(&m, 1.0, true, 200u, 1e-4);
-                crater_logistic_fit(&m, &V, y);
+                crater_logistic_fit(&m, &V, y, NULL);
                 crater_logistic_predict(&m, &V, pred);
                 crater_logistic_destroy(&m);
             });
@@ -178,7 +178,7 @@ int main(int argc, char **argv) {
                 CraterLinearSVC m;
                 crater_linear_svc_init(&m, 1.0, CRATER_SVM_LOSS_L2, true, 1e-4,
                                        1000u, 42u);
-                crater_linear_svc_fit(&m, &V, y);
+                crater_linear_svc_fit(&m, &V, y, NULL);
                 crater_linear_svc_predict(&m, &V, pred);
                 crater_linear_svc_destroy(&m);
             });
@@ -199,7 +199,7 @@ int main(int argc, char **argv) {
         BENCH_RUN(runs, {
             CraterLogisticRegression m;
             crater_logistic_init(&m, 1.0, true, 200u, 1e-4);
-            crater_logistic_fit(&m, &V, y);
+            crater_logistic_fit(&m, &V, y, NULL);
             crater_logistic_predict(&m, &V, pred);
             crater_logistic_destroy(&m);
         });
@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
         BENCH_RUN(runs, {
             CraterSVC m;
             crater_svc_init(&m, 1.0, CRATER_KERNEL_RBF, -1.0, 0.0, 3, 1e-3, 0u);
-            crater_svc_fit(&m, &V, y);
+            crater_svc_fit(&m, &V, y, NULL);
             crater_svc_predict(&m, &V, pred);
             crater_svc_destroy(&m);
         });
@@ -238,11 +238,15 @@ int main(int argc, char **argv) {
         int64_t *pred = (int64_t *)malloc(20000u * sizeof(int64_t));
         if (strcmp(name, "dt_clf") == 0) {
             BENCH_RUN(runs, {
-                CraterTreeParams tp = {CRATER_CRITERION_GINI, 10u, 2u, 1u, 0u,
-                                       42u};
+                CraterTreeParams tp = {.criterion = CRATER_CRITERION_GINI,
+                                       .max_depth = 10u,
+                                       .min_samples_split = 2u,
+                                       .min_samples_leaf = 1u,
+                                       .max_features = 0u,
+                                       .seed = 42u};
                 CraterDecisionTreeClassifier m;
                 crater_dt_clf_init(&m, tp);
-                crater_dt_clf_fit(&m, &V, y);
+                crater_dt_clf_fit(&m, &V, y, NULL);
                 crater_dt_clf_predict(&m, &V, pred);
                 crater_dt_clf_destroy(&m);
             });
@@ -254,7 +258,7 @@ int main(int argc, char **argv) {
                 gp.min_samples_leaf = 20u;
                 CraterHistGBDTClassifier m;
                 crater_hist_gbdt_clf_init(&m, gp);
-                crater_hist_gbdt_clf_fit(&m, &V, y);
+                crater_hist_gbdt_clf_fit(&m, &V, y, NULL);
                 crater_hist_gbdt_clf_predict(&m, &V, pred);
                 crater_hist_gbdt_clf_destroy(&m);
             });
@@ -283,7 +287,7 @@ int main(int argc, char **argv) {
                                  .seed = 42u};
             CraterRandomForestClassifier m;
             crater_rf_clf_init(&m, rp);
-            crater_rf_clf_fit(&m, &V, y);
+            crater_rf_clf_fit(&m, &V, y, NULL);
             crater_rf_clf_predict(&m, &V, pred);
             crater_rf_clf_destroy(&m);
         });
@@ -307,7 +311,7 @@ int main(int argc, char **argv) {
             gp.min_samples_leaf = 20u;
             CraterHistGBDTRegressor m;
             crater_hist_gbdt_reg_init(&m, gp);
-            crater_hist_gbdt_reg_fit(&m, &V, y);
+            crater_hist_gbdt_reg_fit(&m, &V, y, NULL);
             crater_hist_gbdt_reg_predict(&m, &V, pred);
             crater_hist_gbdt_reg_destroy(&m);
         });
@@ -325,7 +329,7 @@ int main(int argc, char **argv) {
         BENCH_RUN(runs, {
             CraterKMeans m;
             crater_kmeans_init(&m, 8u, 5u, 100u, 1e-4, 42u);
-            crater_kmeans_fit(&m, &V, lbl);
+            crater_kmeans_fit(&m, &V, NULL, lbl);
             crater_kmeans_destroy(&m);
         });
         free(lbl);

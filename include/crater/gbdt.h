@@ -38,6 +38,7 @@ typedef struct CraterHistGBDTParams {
     size_t n_iter_no_change;  /* patience rounds for early stopping (default 0 = off) */
     double early_stopping_tol;/* minimum loss improvement (default 1e-7) */
     const uint8_t *is_categorical; /* optional borrowed mask [n_features]: non-zero => categorical */
+    bool class_weight_balanced;
     uint64_t seed;
 } CraterHistGBDTParams;
 
@@ -82,11 +83,13 @@ void crater_hist_gbdt_clf_init(CraterHistGBDTClassifier *m,
 void crater_hist_gbdt_clf_destroy(CraterHistGBDTClassifier *m);
 CraterStatus crater_hist_gbdt_clf_fit(CraterHistGBDTClassifier *m,
                                       const CraterMatrixView *X,
-                                      const int64_t *y);
+                                      const int64_t *y,
+                                      const double *sample_weight);
 /* Zero-copy columnar fit reading directly from CraterColumnarView (null bitmap -> NaN bin). */
 CraterStatus crater_hist_gbdt_clf_fit_columnar(CraterHistGBDTClassifier *m,
                                                const CraterColumnarView *X,
-                                               const int64_t *y);
+                                               const int64_t *y,
+                                               const double *sample_weight);
 CraterStatus crater_hist_gbdt_clf_predict_proba(
     const CraterHistGBDTClassifier *m, const CraterMatrixView *X,
     double *proba_out);
@@ -117,10 +120,12 @@ void crater_hist_gbdt_reg_init(CraterHistGBDTRegressor *m,
 void crater_hist_gbdt_reg_destroy(CraterHistGBDTRegressor *m);
 CraterStatus crater_hist_gbdt_reg_fit(CraterHistGBDTRegressor *m,
                                       const CraterMatrixView *X,
-                                      const double *y);
+                                      const double *y,
+                                      const double *sample_weight);
 CraterStatus crater_hist_gbdt_reg_fit_columnar(CraterHistGBDTRegressor *m,
                                                const CraterColumnarView *X,
-                                               const double *y);
+                                               const double *y,
+                                               const double *sample_weight);
 CraterStatus crater_hist_gbdt_reg_predict(const CraterHistGBDTRegressor *m,
                                           const CraterMatrixView *X,
                                           double *y_out);

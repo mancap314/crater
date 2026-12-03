@@ -43,7 +43,9 @@ typedef enum CraterModelKind {
     CRATER_MODEL_KMEANS = 25,
     CRATER_MODEL_KNN_CLF = 26,
     CRATER_MODEL_KNN_REG = 27,
-    CRATER_MODEL_PCA = 28
+    CRATER_MODEL_PCA = 28,
+    CRATER_MODEL_PIPELINE = 29,
+    CRATER_MODEL_COLUMN_TRANSFORMER = 30
 } CraterModelKind;
 
 typedef struct CraterWriter {

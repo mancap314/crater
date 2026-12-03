@@ -234,6 +234,7 @@ static void kmeans_plus_plus(const CraterMatrixView *X, size_t k,
 
 typedef struct ElkanStepCtx {
     const CraterMatrixView *X;
+    const double *sample_weight;
     const double *centers;
     const double *half_cc;
     const double *s_min;
@@ -241,8 +242,8 @@ typedef struct ElkanStepCtx {
     int64_t *labels;
     double *upper;
     double *lower;
-    double *t_sums;   /* n_threads x k x d */
-    size_t *t_counts; /* n_threads x k */
+    double *t_sums;    /* n_threads x k x d */
+    double *t_weights; /* n_threads x k */
 } ElkanStepCtx;
 
 static void elkan_assign_worker(size_t start, size_t end, size_t worker_id,
@@ -253,8 +254,9 @@ static void elkan_assign_worker(size_t start, size_t end, size_t worker_id,
     const double *centers = ctx->centers;
     const double *half_cc = ctx->half_cc;
     const double *s_min = ctx->s_min;
+    const double *sw = ctx->sample_weight;
     double *my_sums = ctx->t_sums + worker_id * k * d;
-    size_t *my_counts = ctx->t_counts + worker_id * k;
+    double *my_weights = ctx->t_weights + worker_id * k;
 
     for (size_t i = start; i < end; ++i) {
         const double *xi = X->data + i * X->stride;
@@ -290,12 +292,16 @@ static void elkan_assign_worker(size_t start, size_t end, size_t worker_id,
             ctx->labels[i] = (int64_t)c;
             ctx->upper[i] = u;
         }
-        my_counts[c]++;
-        crater_daxpy(d, 1.0, xi, my_sums + c * d);
+        double wi = sw ? sw[i] : 1.0;
+        my_weights[c] += wi;
+        if (wi > 0.0) {
+            crater_daxpy(d, wi, xi, my_sums + c * d);
+        }
     }
 }
 
-static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
+static CraterStatus kmeans_single_run(const CraterMatrixView *X,
+                                      const double *sample_weight, size_t k,
                                       size_t max_iter, double tol,
                                       CraterRng *rng, double *centers,
                                       int64_t *labels, double *out_inertia,
@@ -319,11 +325,11 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
         (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, k * sizeof(double));
     double *t_sums = (double *)crater_aligned_alloc(
         CRATER_SIMD_ALIGN, n_threads * k * d * sizeof(double));
-    size_t *t_counts = (size_t *)calloc(n_threads * k, sizeof(size_t));
-    size_t *counts = (size_t *)calloc(k, sizeof(size_t));
+    double *t_weights = (double *)calloc(n_threads * k, sizeof(double));
+    double *weights = (double *)calloc(k, sizeof(double));
 
     if (!upper || !lower || !half_cc || !s_min || !new_centers || !shift ||
-        !t_sums || !t_counts || !counts) {
+        !t_sums || !t_weights || !weights) {
         crater_aligned_free(upper);
         crater_aligned_free(lower);
         crater_aligned_free(half_cc);
@@ -331,8 +337,8 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
         crater_aligned_free(new_centers);
         crater_aligned_free(shift);
         crater_aligned_free(t_sums);
-        free(t_counts);
-        free(counts);
+        free(t_weights);
+        free(weights);
         return CRATER_ERR_OOM;
     }
 
@@ -399,10 +405,10 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
         }
 
         memset(t_sums, 0, n_threads * k * d * sizeof(double));
-        memset(t_counts, 0, n_threads * k * sizeof(size_t));
+        memset(t_weights, 0, n_threads * k * sizeof(double));
 
-        ElkanStepCtx ctx = {X,      centers, half_cc, s_min,   k,
-                            labels, upper,   lower,   t_sums, t_counts};
+        ElkanStepCtx ctx = {X,     sample_weight, centers, half_cc,   s_min, k,
+                            labels, upper,        lower,   t_sums, t_weights};
         if (n * k >= 4096u && n >= 128u) {
             crater_pool_parallel_for(crater_global_pool(), n, 64u,
                                      elkan_assign_worker, &ctx);
@@ -410,13 +416,13 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
             elkan_assign_worker(0u, n, 0u, &ctx);
         }
 
-        /* Reduce per-thread sums & counts into new_centers */
+        /* Reduce per-thread sums & weights into new_centers */
         memset(new_centers, 0, k * d * sizeof(double));
-        memset(counts, 0, k * sizeof(size_t));
+        memset(weights, 0, k * sizeof(double));
         for (size_t t = 0u; t < n_threads; ++t) {
             for (size_t c = 0u; c < k; ++c) {
-                counts[c] += t_counts[t * k + c];
-                if (t_counts[t * k + c] > 0u) {
+                weights[c] += t_weights[t * k + c];
+                if (t_weights[t * k + c] > 0.0) {
                     crater_daxpy(d, 1.0, t_sums + (t * k + c) * d,
                                  new_centers + c * d);
                 }
@@ -425,8 +431,8 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
 
         double center_shift_sq = 0.0;
         for (size_t c = 0u; c < k; ++c) {
-            if (counts[c] > 0u) {
-                crater_dscal(d, 1.0 / (double)counts[c], new_centers + c * d);
+            if (weights[c] > 0.0) {
+                crater_dscal(d, 1.0 / weights[c], new_centers + c * d);
             } else {
                 /* Empty cluster: pick farthest sample */
                 size_t far_i = 0u;
@@ -477,7 +483,8 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
             }
         }
         labels[i] = (int64_t)best_c;
-        inertia += best_d2;
+        double wi = sample_weight ? sample_weight[i] : 1.0;
+        inertia += wi * best_d2;
     }
 
     *out_inertia = inertia;
@@ -490,16 +497,22 @@ static CraterStatus kmeans_single_run(const CraterMatrixView *X, size_t k,
     crater_aligned_free(new_centers);
     crater_aligned_free(shift);
     crater_aligned_free(t_sums);
-    free(t_counts);
-    free(counts);
+    free(t_weights);
+    free(weights);
     return CRATER_OK;
 }
 
 CraterStatus crater_kmeans_fit(CraterKMeans *m, const CraterMatrixView *X,
+                               const double *sample_weight,
                                int64_t *labels_out) {
     if (!m || !X || !X->data || X->n_rows == 0u || X->n_cols == 0u ||
         m->n_clusters == 0u || m->n_clusters > X->n_rows) {
         return CRATER_ERR_INVALID_ARG;
+    }
+    CraterStatus wst =
+        crater_validate_sample_weight(sample_weight, X->n_rows, NULL);
+    if (wst != CRATER_OK) {
+        return wst;
     }
     size_t k = m->n_clusters, n_init = m->n_init, max_iter = m->max_iter;
     double tol = m->tol;
@@ -532,8 +545,9 @@ CraterStatus crater_kmeans_fit(CraterKMeans *m, const CraterMatrixView *X,
     for (size_t run = 0u; run < n_init; ++run) {
         double cur_inertia = 0.0;
         size_t cur_iter = 0u;
-        st = kmeans_single_run(X, k, max_iter, tol, &rng, cur_centers,
-                               cur_labels, &cur_inertia, &cur_iter);
+        st = kmeans_single_run(X, sample_weight, k, max_iter, tol, &rng,
+                               cur_centers, cur_labels, &cur_inertia,
+                               &cur_iter);
         if (st != CRATER_OK) {
             break;
         }
