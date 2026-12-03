@@ -2,6 +2,7 @@
 #include "crater/thread_pool.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,14 +10,39 @@
 #include <cblas.h>
 #endif
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
-#define CRATER_USE_AVX2_FMA 1
+#define CRATER_CAN_AVX2_FMA 1
+#define CRATER_AVX2_TARGET __attribute__((target("avx2,fma")))
 #else
-#define CRATER_USE_AVX2_FMA 0
+#define CRATER_CAN_AVX2_FMA 0
+#define CRATER_AVX2_TARGET
 #endif
 
-#if CRATER_USE_AVX2_FMA
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#define CRATER_USE_NEON 1
+#else
+#define CRATER_USE_NEON 0
+#endif
+
+#if CRATER_CAN_AVX2_FMA
+static inline bool blas_has_avx2_fma(void) {
+#if defined(__AVX2__) && defined(__FMA__)
+    return true;
+#else
+    static atomic_int cached = -1;
+    int v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (CRATER_UNLIKELY(v < 0)) {
+        CraterCpuFeatures f = crater_cpu_features();
+        v = (f.avx2 && f.fma) ? 1 : 0;
+        atomic_store_explicit(&cached, v, memory_order_relaxed);
+    }
+    return v != 0;
+#endif
+}
+
+CRATER_AVX2_TARGET
 static inline double hsum256_pd(__m256d v) {
     __m128d lo = _mm256_castpd256_pd128(v);
     __m128d hi = _mm256_extractf128_pd(v, 1);
@@ -24,15 +50,9 @@ static inline double hsum256_pd(__m256d v) {
     __m128d shuf = _mm_unpackhi_pd(lo, lo);
     return _mm_cvtsd_f64(_mm_add_sd(lo, shuf));
 }
-#endif
 
-double crater_ddot(size_t n, const double *x, const double *y) {
-#if defined(CRATER_HAVE_OPENBLAS)
-    if (n >= 256u) {
-        return cblas_ddot((int)n, x, 1, y, 1);
-    }
-#endif
-#if CRATER_USE_AVX2_FMA
+CRATER_AVX2_TARGET
+static double ddot_avx2(size_t n, const double *x, const double *y) {
     size_t i = 0u;
     __m256d s0 = _mm256_setzero_pd();
     __m256d s1 = _mm256_setzero_pd();
@@ -56,38 +76,10 @@ double crater_ddot(size_t n, const double *x, const double *y) {
         sum += x[i] * y[i];
     }
     return sum;
-#else
-    double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
-    size_t i = 0u;
-    for (; i + 4u <= n; i += 4u) {
-        s0 += x[i] * y[i];
-        s1 += x[i + 1u] * y[i + 1u];
-        s2 += x[i + 2u] * y[i + 2u];
-        s3 += x[i + 3u] * y[i + 3u];
-    }
-    double sum = (s0 + s1) + (s2 + s3);
-    for (; i < n; ++i) {
-        sum += x[i] * y[i];
-    }
-    return sum;
-#endif
 }
 
-double crater_dnrm2_sq(size_t n, const double *x) {
-    return crater_ddot(n, x, x);
-}
-
-void crater_daxpy(size_t n, double alpha, const double *x, double *y) {
-    if (alpha == 0.0 || n == 0u) {
-        return;
-    }
-#if defined(CRATER_HAVE_OPENBLAS)
-    if (n >= 512u) {
-        cblas_daxpy((int)n, alpha, x, 1, y, 1);
-        return;
-    }
-#endif
-#if CRATER_USE_AVX2_FMA
+CRATER_AVX2_TARGET
+static void daxpy_avx2(size_t n, double alpha, const double *x, double *y) {
     size_t i = 0u;
     __m256d va = _mm256_set1_pd(alpha);
     for (; i + 16u <= n; i += 16u) {
@@ -113,28 +105,10 @@ void crater_daxpy(size_t n, double alpha, const double *x, double *y) {
     for (; i < n; ++i) {
         y[i] += alpha * x[i];
     }
-#else
-    for (size_t i = 0u; i < n; ++i) {
-        y[i] += alpha * x[i];
-    }
-#endif
 }
 
-void crater_dscal(size_t n, double alpha, double *x) {
-    if (n == 0u || alpha == 1.0) {
-        return;
-    }
-    if (alpha == 0.0) {
-        memset(x, 0, n * sizeof(double));
-        return;
-    }
-#if defined(CRATER_HAVE_OPENBLAS)
-    if (n >= 512u) {
-        cblas_dscal((int)n, alpha, x, 1);
-        return;
-    }
-#endif
-#if CRATER_USE_AVX2_FMA
+CRATER_AVX2_TARGET
+static void dscal_avx2(size_t n, double alpha, double *x) {
     size_t i = 0u;
     __m256d va = _mm256_set1_pd(alpha);
     for (; i + 8u <= n; i += 8u) {
@@ -148,15 +122,10 @@ void crater_dscal(size_t n, double alpha, double *x) {
     for (; i < n; ++i) {
         x[i] *= alpha;
     }
-#else
-    for (size_t i = 0u; i < n; ++i) {
-        x[i] *= alpha;
-    }
-#endif
 }
 
-double crater_dist_sq(size_t n, const double *x, const double *y) {
-#if CRATER_USE_AVX2_FMA
+CRATER_AVX2_TARGET
+static double dist_sq_avx2(size_t n, const double *x, const double *y) {
     size_t i = 0u;
     __m256d s0 = _mm256_setzero_pd();
     __m256d s1 = _mm256_setzero_pd();
@@ -178,25 +147,18 @@ double crater_dist_sq(size_t n, const double *x, const double *y) {
         sum += d * d;
     }
     return sum;
-#else
-    double sum = 0.0;
-    for (size_t i = 0u; i < n; ++i) {
-        double d = x[i] - y[i];
-        sum += d * d;
-    }
-    return sum;
-#endif
 }
 
-double crater_dist_l1(size_t n, const double *x, const double *y) {
-#if CRATER_USE_AVX2_FMA
+CRATER_AVX2_TARGET
+static double dist_l1_avx2(size_t n, const double *x, const double *y) {
     size_t i = 0u;
     __m256d sign_mask = _mm256_set1_pd(-0.0);
     __m256d s0 = _mm256_setzero_pd();
     __m256d s1 = _mm256_setzero_pd();
     for (; i + 8u <= n; i += 8u) {
         __m256d d0 = _mm256_andnot_pd(
-            sign_mask, _mm256_sub_pd(_mm256_loadu_pd(x + i), _mm256_loadu_pd(y + i)));
+            sign_mask,
+            _mm256_sub_pd(_mm256_loadu_pd(x + i), _mm256_loadu_pd(y + i)));
         __m256d d1 = _mm256_andnot_pd(
             sign_mask, _mm256_sub_pd(_mm256_loadu_pd(x + i + 4u),
                                      _mm256_loadu_pd(y + i + 4u)));
@@ -206,7 +168,8 @@ double crater_dist_l1(size_t n, const double *x, const double *y) {
     s0 = _mm256_add_pd(s0, s1);
     for (; i + 4u <= n; i += 4u) {
         __m256d d0 = _mm256_andnot_pd(
-            sign_mask, _mm256_sub_pd(_mm256_loadu_pd(x + i), _mm256_loadu_pd(y + i)));
+            sign_mask,
+            _mm256_sub_pd(_mm256_loadu_pd(x + i), _mm256_loadu_pd(y + i)));
         s0 = _mm256_add_pd(s0, d0);
     }
     double sum = hsum256_pd(s0);
@@ -214,15 +177,174 @@ double crater_dist_l1(size_t n, const double *x, const double *y) {
         sum += fabs(x[i] - y[i]);
     }
     return sum;
-#else
+}
+#endif
+
+double crater_ddot(size_t n, const double *x, const double *y) {
+#if defined(CRATER_HAVE_OPENBLAS)
+    if (n >= 256u) {
+        return cblas_ddot((int)n, x, 1, y, 1);
+    }
+#endif
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        return ddot_avx2(n, x, y);
+    }
+#elif CRATER_USE_NEON
+    size_t i = 0u;
+    float64x2_t s0 = vdupq_n_f64(0.0), s1 = vdupq_n_f64(0.0);
+    for (; i + 4u <= n; i += 4u) {
+        s0 = vfmaq_f64(s0, vld1q_f64(x + i), vld1q_f64(y + i));
+        s1 = vfmaq_f64(s1, vld1q_f64(x + i + 2u), vld1q_f64(y + i + 2u));
+    }
+    s0 = vaddq_f64(s0, s1);
+    double sum = vgetq_lane_f64(s0, 0) + vgetq_lane_f64(s0, 1);
+    for (; i < n; ++i) {
+        sum += x[i] * y[i];
+    }
+    return sum;
+#endif
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+    size_t i = 0u;
+    for (; i + 4u <= n; i += 4u) {
+        s0 += x[i] * y[i];
+        s1 += x[i + 1u] * y[i + 1u];
+        s2 += x[i + 2u] * y[i + 2u];
+        s3 += x[i + 3u] * y[i + 3u];
+    }
+    double sum = (s0 + s1) + (s2 + s3);
+    for (; i < n; ++i) {
+        sum += x[i] * y[i];
+    }
+    return sum;
+}
+
+double crater_dnrm2_sq(size_t n, const double *x) {
+    return crater_ddot(n, x, x);
+}
+
+void crater_daxpy(size_t n, double alpha, const double *x, double *y) {
+    if (alpha == 0.0 || n == 0u) {
+        return;
+    }
+#if defined(CRATER_HAVE_OPENBLAS)
+    if (n >= 512u) {
+        cblas_daxpy((int)n, alpha, x, 1, y, 1);
+        return;
+    }
+#endif
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        daxpy_avx2(n, alpha, x, y);
+        return;
+    }
+#elif CRATER_USE_NEON
+    size_t i = 0u;
+    float64x2_t va = vdupq_n_f64(alpha);
+    for (; i + 4u <= n; i += 4u) {
+        vst1q_f64(y + i, vfmaq_f64(vld1q_f64(y + i), va, vld1q_f64(x + i)));
+        vst1q_f64(y + i + 2u,
+                  vfmaq_f64(vld1q_f64(y + i + 2u), va, vld1q_f64(x + i + 2u)));
+    }
+    for (; i < n; ++i) {
+        y[i] += alpha * x[i];
+    }
+    return;
+#endif
+    for (size_t i = 0u; i < n; ++i) {
+        y[i] += alpha * x[i];
+    }
+}
+
+void crater_dscal(size_t n, double alpha, double *x) {
+    if (n == 0u || alpha == 1.0) {
+        return;
+    }
+    if (alpha == 0.0) {
+        memset(x, 0, n * sizeof(double));
+        return;
+    }
+#if defined(CRATER_HAVE_OPENBLAS)
+    if (n >= 512u) {
+        cblas_dscal((int)n, alpha, x, 1);
+        return;
+    }
+#endif
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        dscal_avx2(n, alpha, x);
+        return;
+    }
+#elif CRATER_USE_NEON
+    size_t i = 0u;
+    float64x2_t va = vdupq_n_f64(alpha);
+    for (; i + 4u <= n; i += 4u) {
+        vst1q_f64(x + i, vmulq_f64(va, vld1q_f64(x + i)));
+        vst1q_f64(x + i + 2u, vmulq_f64(va, vld1q_f64(x + i + 2u)));
+    }
+    for (; i < n; ++i) {
+        x[i] *= alpha;
+    }
+    return;
+#endif
+    for (size_t i = 0u; i < n; ++i) {
+        x[i] *= alpha;
+    }
+}
+
+double crater_dist_sq(size_t n, const double *x, const double *y) {
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        return dist_sq_avx2(n, x, y);
+    }
+#elif CRATER_USE_NEON
+    size_t i = 0u;
+    float64x2_t s0 = vdupq_n_f64(0.0);
+    for (; i + 2u <= n; i += 2u) {
+        float64x2_t d = vsubq_f64(vld1q_f64(x + i), vld1q_f64(y + i));
+        s0 = vfmaq_f64(s0, d, d);
+    }
+    double sum = vgetq_lane_f64(s0, 0) + vgetq_lane_f64(s0, 1);
+    for (; i < n; ++i) {
+        double d = x[i] - y[i];
+        sum += d * d;
+    }
+    return sum;
+#endif
+    double sum = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        double d = x[i] - y[i];
+        sum += d * d;
+    }
+    return sum;
+}
+
+double crater_dist_l1(size_t n, const double *x, const double *y) {
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        return dist_l1_avx2(n, x, y);
+    }
+#elif CRATER_USE_NEON
+    size_t i = 0u;
+    float64x2_t s0 = vdupq_n_f64(0.0);
+    for (; i + 2u <= n; i += 2u) {
+        float64x2_t d = vabdq_f64(vld1q_f64(x + i), vld1q_f64(y + i));
+        s0 = vaddq_f64(s0, d);
+    }
+    double sum = vgetq_lane_f64(s0, 0) + vgetq_lane_f64(s0, 1);
+    for (; i < n; ++i) {
+        sum += fabs(x[i] - y[i]);
+    }
+    return sum;
+#endif
     double sum = 0.0;
     for (size_t i = 0u; i < n; ++i) {
         sum += fabs(x[i] - y[i]);
     }
     return sum;
-#endif
 }
 
+#if !defined(CRATER_HAVE_OPENBLAS)
 typedef struct GemvNoTransCtx {
     size_t n;
     size_t lda;
@@ -233,29 +355,22 @@ typedef struct GemvNoTransCtx {
     double *y;
 } GemvNoTransCtx;
 
-static void gemv_notrans_worker(size_t start, size_t end, size_t worker_id,
-                                void *ctx_ptr) {
-    (void)worker_id;
-    const GemvNoTransCtx *ctx = (const GemvNoTransCtx *)ctx_ptr;
-    const size_t n = ctx->n;
-    const size_t lda = ctx->lda;
-    const double alpha = ctx->alpha;
-    const double beta = ctx->beta;
-    const double *A = ctx->A;
-    const double *x = ctx->x;
+#if CRATER_CAN_AVX2_FMA
+CRATER_AVX2_TARGET
+static void gemv_notrans_avx2(size_t start, size_t end,
+                              const GemvNoTransCtx *ctx) {
+    const size_t n = ctx->n, lda = ctx->lda;
+    const double alpha = ctx->alpha, beta = ctx->beta;
+    const double *A = ctx->A, *x = ctx->x;
     double *y = ctx->y;
-
     size_t i = start;
-#if CRATER_USE_AVX2_FMA
     for (; i + 4u <= end; i += 4u) {
         const double *a0 = A + i * lda;
         const double *a1 = A + (i + 1u) * lda;
         const double *a2 = A + (i + 2u) * lda;
         const double *a3 = A + (i + 3u) * lda;
-        __m256d s0 = _mm256_setzero_pd();
-        __m256d s1 = _mm256_setzero_pd();
-        __m256d s2 = _mm256_setzero_pd();
-        __m256d s3 = _mm256_setzero_pd();
+        __m256d s0 = _mm256_setzero_pd(), s1 = _mm256_setzero_pd();
+        __m256d s2 = _mm256_setzero_pd(), s3 = _mm256_setzero_pd();
         size_t j = 0u;
         for (; j + 4u <= n; j += 4u) {
             __m256d xv = _mm256_loadu_pd(x + j);
@@ -264,10 +379,8 @@ static void gemv_notrans_worker(size_t start, size_t end, size_t worker_id,
             s2 = _mm256_fmadd_pd(_mm256_loadu_pd(a2 + j), xv, s2);
             s3 = _mm256_fmadd_pd(_mm256_loadu_pd(a3 + j), xv, s3);
         }
-        double d0 = hsum256_pd(s0);
-        double d1 = hsum256_pd(s1);
-        double d2 = hsum256_pd(s2);
-        double d3 = hsum256_pd(s3);
+        double d0 = hsum256_pd(s0), d1 = hsum256_pd(s1);
+        double d2 = hsum256_pd(s2), d3 = hsum256_pd(s3);
         for (; j < n; ++j) {
             double xv = x[j];
             d0 += a0[j] * xv;
@@ -287,8 +400,28 @@ static void gemv_notrans_worker(size_t start, size_t end, size_t worker_id,
             y[i + 3u] = alpha * d3 + beta * y[i + 3u];
         }
     }
-#endif
     for (; i < end; ++i) {
+        double d = ddot_avx2(n, A + i * lda, x);
+        y[i] = (beta == 0.0) ? (alpha * d) : (alpha * d + beta * y[i]);
+    }
+}
+#endif
+
+static void gemv_notrans_worker(size_t start, size_t end, size_t worker_id,
+                                void *ctx_ptr) {
+    (void)worker_id;
+    const GemvNoTransCtx *ctx = (const GemvNoTransCtx *)ctx_ptr;
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        gemv_notrans_avx2(start, end, ctx);
+        return;
+    }
+#endif
+    const size_t n = ctx->n, lda = ctx->lda;
+    const double alpha = ctx->alpha, beta = ctx->beta;
+    const double *A = ctx->A, *x = ctx->x;
+    double *y = ctx->y;
+    for (size_t i = start; i < end; ++i) {
         double d = crater_ddot(n, A + i * lda, x);
         y[i] = (beta == 0.0) ? (alpha * d) : (alpha * d + beta * y[i]);
     }
@@ -300,17 +433,15 @@ typedef struct GemvTransCtx {
     double alpha;
     const double *A;
     const double *x;
-    double *t_y; /* n_threads x n */
+    double *t_y;
 } GemvTransCtx;
 
 static void gemv_trans_worker(size_t start, size_t end, size_t worker_id,
                               void *ctx_ptr) {
     const GemvTransCtx *ctx = (const GemvTransCtx *)ctx_ptr;
-    const size_t n = ctx->n;
-    const size_t lda = ctx->lda;
+    const size_t n = ctx->n, lda = ctx->lda;
     const double alpha = ctx->alpha;
-    const double *A = ctx->A;
-    const double *x = ctx->x;
+    const double *A = ctx->A, *x = ctx->x;
     double *my_y = ctx->t_y + worker_id * n;
     for (size_t i = start; i < end; ++i) {
         double ax = alpha * x[i];
@@ -319,6 +450,7 @@ static void gemv_trans_worker(size_t start, size_t end, size_t worker_id,
         }
     }
 }
+#endif
 
 void crater_dgemv(bool trans_a, size_t m, size_t n, double alpha,
                   const double *A, size_t lda, const double *x, double beta,
@@ -330,7 +462,7 @@ void crater_dgemv(bool trans_a, size_t m, size_t n, double alpha,
     cblas_dgemv(CblasRowMajor, trans_a ? CblasTrans : CblasNoTrans, (int)m,
                 (int)n, alpha, A, (int)lda, x, 1, beta, y, 1);
     return;
-#endif
+#else
     if (!trans_a) {
         GemvNoTransCtx ctx = {n, lda, alpha, beta, A, x, y};
         if (m * n >= 1048576u && m >= 256u) {
@@ -367,11 +499,11 @@ void crater_dgemv(bool trans_a, size_t m, size_t n, double alpha,
             }
         }
     }
+#endif
 }
 
 /* =========================================================================
- * High-performance GotoBLAS / BLIS-style cache-blocked AVX2/FMA GEMM
- * Micro-kernel: MR = 6, NR = 8 (12 YMM accumulators + 2 B + 2 A = 16 YMM)
+ * GotoBLAS / BLIS-style Cache-Blocked GEMM with Runtime AVX2/FMA + NEON
  * ========================================================================= */
 #if !defined(CRATER_HAVE_OPENBLAS)
 
@@ -448,10 +580,13 @@ static void pack_panel_b(bool trans_b, size_t kc, size_t nc, const double *B,
     }
 }
 
-static void microkernel_6x8(size_t kc, double alpha, const double *CRATER_RESTRICT pa,
-                            const double *CRATER_RESTRICT pb, double *CRATER_RESTRICT C,
-                            size_t ldc, size_t mr_eff, size_t nr_eff) {
-#if CRATER_USE_AVX2_FMA
+#if CRATER_CAN_AVX2_FMA
+CRATER_AVX2_TARGET
+static void microkernel_6x8_avx2(size_t kc, double alpha,
+                                 const double *CRATER_RESTRICT pa,
+                                 const double *CRATER_RESTRICT pb,
+                                 double *CRATER_RESTRICT C, size_t ldc,
+                                 size_t mr_eff, size_t nr_eff) {
     __m256d c00 = _mm256_setzero_pd(), c01 = _mm256_setzero_pd();
     __m256d c10 = _mm256_setzero_pd(), c11 = _mm256_setzero_pd();
     __m256d c20 = _mm256_setzero_pd(), c21 = _mm256_setzero_pd();
@@ -521,7 +656,55 @@ static void microkernel_6x8(size_t kc, double alpha, const double *CRATER_RESTRI
             }
         }
     }
-#else
+}
+#endif
+
+static void microkernel_6x8(size_t kc, double alpha,
+                            const double *CRATER_RESTRICT pa,
+                            const double *CRATER_RESTRICT pb,
+                            double *CRATER_RESTRICT C, size_t ldc,
+                            size_t mr_eff, size_t nr_eff) {
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        microkernel_6x8_avx2(kc, alpha, pa, pb, C, ldc, mr_eff, nr_eff);
+        return;
+    }
+#elif CRATER_USE_NEON
+    float64x2_t acc[GEMM_MR][4];
+    for (size_t r = 0u; r < GEMM_MR; ++r) {
+        acc[r][0] = vdupq_n_f64(0.0);
+        acc[r][1] = vdupq_n_f64(0.0);
+        acc[r][2] = vdupq_n_f64(0.0);
+        acc[r][3] = vdupq_n_f64(0.0);
+    }
+    for (size_t p = 0u; p < kc; ++p) {
+        float64x2_t b0 = vld1q_f64(pb + 0u);
+        float64x2_t b1 = vld1q_f64(pb + 2u);
+        float64x2_t b2 = vld1q_f64(pb + 4u);
+        float64x2_t b3 = vld1q_f64(pb + 6u);
+        for (size_t r = 0u; r < mr_eff; ++r) {
+            float64x2_t av = vdupq_n_f64(pa[r]);
+            acc[r][0] = vfmaq_f64(acc[r][0], av, b0);
+            acc[r][1] = vfmaq_f64(acc[r][1], av, b1);
+            acc[r][2] = vfmaq_f64(acc[r][2], av, b2);
+            acc[r][3] = vfmaq_f64(acc[r][3], av, b3);
+        }
+        pa += GEMM_MR;
+        pb += GEMM_NR;
+    }
+    float64x2_t va = vdupq_n_f64(alpha);
+    for (size_t r = 0u; r < mr_eff; ++r) {
+        double tmp[8];
+        vst1q_f64(tmp + 0u, vmulq_f64(va, acc[r][0]));
+        vst1q_f64(tmp + 2u, vmulq_f64(va, acc[r][1]));
+        vst1q_f64(tmp + 4u, vmulq_f64(va, acc[r][2]));
+        vst1q_f64(tmp + 6u, vmulq_f64(va, acc[r][3]));
+        for (size_t c = 0u; c < nr_eff; ++c) {
+            C[r * ldc + c] += tmp[c];
+        }
+    }
+    return;
+#endif
     double acc[GEMM_MR][GEMM_NR];
     memset(acc, 0, sizeof(acc));
     for (size_t p = 0u; p < kc; ++p) {
@@ -539,7 +722,6 @@ static void microkernel_6x8(size_t kc, double alpha, const double *CRATER_RESTRI
             C[r * ldc + c] += alpha * acc[r][c];
         }
     }
-#endif
 }
 
 typedef struct GemmParallelCtx {
@@ -562,20 +744,13 @@ static void gemm_row_range(size_t row_start, size_t row_end, size_t worker_id,
                            void *ctx_ptr) {
     (void)worker_id;
     const GemmParallelCtx *ctx = (const GemmParallelCtx *)ctx_ptr;
-    const size_t n = ctx->n;
-    const size_t k = ctx->k;
-    const double alpha = ctx->alpha;
-    const double beta = ctx->beta;
-    const double *A = ctx->A;
-    const double *B = ctx->B;
+    const size_t n = ctx->n, k = ctx->k;
+    const double alpha = ctx->alpha, beta = ctx->beta;
+    const double *A = ctx->A, *B = ctx->B;
     double *C = ctx->C;
-    const size_t lda = ctx->lda;
-    const size_t ldb = ctx->ldb;
-    const size_t ldc = ctx->ldc;
-    const bool trans_a = ctx->trans_a;
-    const bool trans_b = ctx->trans_b;
+    const size_t lda = ctx->lda, ldb = ctx->ldb, ldc = ctx->ldc;
+    const bool trans_a = ctx->trans_a, trans_b = ctx->trans_b;
 
-    /* Scale C rows by beta once */
     if (beta == 0.0) {
         for (size_t i = row_start; i < row_end; ++i) {
             memset(C + i * ldc, 0, n * sizeof(double));
@@ -671,22 +846,20 @@ typedef struct SyrkKParCtx {
     size_t lda;
     double alpha;
     const double *A;
-    double *t_C; /* n_threads x n x n */
+    double *t_C;
 } SyrkKParCtx;
 
 static void syrk_trans_k_worker(size_t k_start, size_t k_end, size_t worker_id,
                                 void *ctx_ptr) {
     const SyrkKParCtx *ctx = (const SyrkKParCtx *)ctx_ptr;
-    size_t n = ctx->n;
-    size_t lda = ctx->lda;
+    size_t n = ctx->n, lda = ctx->lda;
     size_t k_len = k_end - k_start;
     const double *A_sub = ctx->A + k_start * lda;
     double *C_loc = ctx->t_C + worker_id * n * n;
-    /* Compute upper triangle blocks via serial gemm_row_range (accumulating into C_loc) */
     const size_t B = 64u;
     if (n <= B) {
-        GemmParallelCtx gctx = {true, false, n, n, k_len, ctx->alpha, 1.0,
-                                A_sub, lda, A_sub, lda, C_loc, n};
+        GemmParallelCtx gctx = {true,  false, n,     n,     k_len, ctx->alpha,
+                                1.0,   A_sub, lda,   A_sub, lda,   C_loc, n};
         gemm_row_range(0u, n, worker_id, &gctx);
         return;
     }
@@ -694,9 +867,19 @@ static void syrk_trans_k_worker(size_t k_start, size_t k_end, size_t worker_id,
         size_t mb = (i + B <= n) ? B : (n - i);
         for (size_t j = i; j < n; j += B) {
             size_t nb = (j + B <= n) ? B : (n - j);
-            GemmParallelCtx gctx = {true, false, mb, nb, k_len, ctx->alpha, 1.0,
-                                    A_sub + i, lda, A_sub + j, lda,
-                                    C_loc + i * n + j, n};
+            GemmParallelCtx gctx = {true,
+                                    false,
+                                    mb,
+                                    nb,
+                                    k_len,
+                                    ctx->alpha,
+                                    1.0,
+                                    A_sub + i,
+                                    lda,
+                                    A_sub + j,
+                                    lda,
+                                    C_loc + i * n + j,
+                                    n};
             gemm_row_range(0u, mb, worker_id, &gctx);
         }
     }
@@ -719,7 +902,6 @@ void crater_dsyrk(bool trans, size_t n, size_t k, double alpha,
     }
     return;
 #else
-    /* Fast k-parallel path for tall-skinny A^T * A (k >> n, e.g. 20k x 64) */
     size_t nt = crater_get_num_threads();
     if (trans && nt > 1u && k >= 512u && n <= 256u && k >= n * 4u) {
         double *t_C = (double *)crater_aligned_calloc(
@@ -753,7 +935,6 @@ void crater_dsyrk(bool trans, size_t n, size_t k, double alpha,
         }
     }
 
-    /* Compute upper block triangle via GEMM and mirror to lower triangle */
     const size_t B = 64u;
     if (n <= B) {
         crater_dgemm(trans, !trans, n, n, k, alpha, A, lda, A, lda, beta, C, ldc);
@@ -785,31 +966,50 @@ typedef struct PairwiseAddCtx {
     double *D;
 } PairwiseAddCtx;
 
-static void pairwise_add_norms_worker(size_t start, size_t end,
-                                      size_t worker_id, void *ctx_ptr) {
-    (void)worker_id;
-    const PairwiseAddCtx *ctx = (const PairwiseAddCtx *)ctx_ptr;
-    const size_t n_b = ctx->n_b;
-    const size_t ldd = ctx->ldd;
-    const double *a_norms = ctx->a_norms;
-    const double *b_norms = ctx->b_norms;
+#if CRATER_CAN_AVX2_FMA
+CRATER_AVX2_TARGET
+static void pairwise_add_avx2(size_t start, size_t end,
+                              const PairwiseAddCtx *ctx) {
+    const size_t n_b = ctx->n_b, ldd = ctx->ldd;
+    const double *a_norms = ctx->a_norms, *b_norms = ctx->b_norms;
     double *D = ctx->D;
-
+    __m256d zero = _mm256_setzero_pd();
     for (size_t i = start; i < end; ++i) {
         double an = a_norms[i];
         double *row = D + i * ldd;
         size_t j = 0u;
-#if CRATER_USE_AVX2_FMA
         __m256d van = _mm256_set1_pd(an);
-        __m256d zero = _mm256_setzero_pd();
         for (; j + 4u <= n_b; j += 4u) {
-            __m256d v = _mm256_add_pd(_mm256_loadu_pd(row + j),
-                                      _mm256_add_pd(van, _mm256_loadu_pd(b_norms + j)));
-            v = _mm256_max_pd(v, zero);
-            _mm256_storeu_pd(row + j, v);
+            __m256d v = _mm256_add_pd(
+                _mm256_loadu_pd(row + j),
+                _mm256_add_pd(van, _mm256_loadu_pd(b_norms + j)));
+            _mm256_storeu_pd(row + j, _mm256_max_pd(v, zero));
         }
-#endif
         for (; j < n_b; ++j) {
+            double v = row[j] + an + b_norms[j];
+            row[j] = v > 0.0 ? v : 0.0;
+        }
+    }
+}
+#endif
+
+static void pairwise_add_norms_worker(size_t start, size_t end,
+                                      size_t worker_id, void *ctx_ptr) {
+    (void)worker_id;
+    const PairwiseAddCtx *ctx = (const PairwiseAddCtx *)ctx_ptr;
+#if CRATER_CAN_AVX2_FMA
+    if (blas_has_avx2_fma()) {
+        pairwise_add_avx2(start, end, ctx);
+        return;
+    }
+#endif
+    const size_t n_b = ctx->n_b, ldd = ctx->ldd;
+    const double *a_norms = ctx->a_norms, *b_norms = ctx->b_norms;
+    double *D = ctx->D;
+    for (size_t i = start; i < end; ++i) {
+        double an = a_norms[i];
+        double *row = D + i * ldd;
+        for (size_t j = 0u; j < n_b; ++j) {
             double v = row[j] + an + b_norms[j];
             row[j] = v > 0.0 ? v : 0.0;
         }

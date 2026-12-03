@@ -4,13 +4,31 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
-static inline double svm_dot_inline(size_t n, const double *CRATER_RESTRICT a,
-                                    const double *CRATER_RESTRICT b) {
+#define CRATER_LSVM_CAN_AVX2 1
+static inline bool lsvm_has_avx2_fma(void) {
+#if defined(__AVX2__) && defined(__FMA__)
+    return true;
+#else
+    static atomic_int cached = -1;
+    int v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (CRATER_UNLIKELY(v < 0)) {
+        CraterCpuFeatures f = crater_cpu_features();
+        v = (f.avx2 && f.fma) ? 1 : 0;
+        atomic_store_explicit(&cached, v, memory_order_relaxed);
+    }
+    return v != 0;
+#endif
+}
+
+__attribute__((target("avx2,fma")))
+static double svm_dot_avx2(size_t n, const double *CRATER_RESTRICT a,
+                           const double *CRATER_RESTRICT b) {
     size_t i = 0u;
     __m256d s0 = _mm256_setzero_pd();
     __m256d s1 = _mm256_setzero_pd();
@@ -33,9 +51,10 @@ static inline double svm_dot_inline(size_t n, const double *CRATER_RESTRICT a,
     return sum;
 }
 
-static inline void svm_axpy_inline(size_t n, double alpha,
-                                   const double *CRATER_RESTRICT x,
-                                   double *CRATER_RESTRICT y) {
+__attribute__((target("avx2,fma")))
+static void svm_axpy_avx2(size_t n, double alpha,
+                          const double *CRATER_RESTRICT x,
+                          double *CRATER_RESTRICT y) {
     size_t i = 0u;
     __m256d va = _mm256_set1_pd(alpha);
     for (; i + 8u <= n; i += 8u) {
@@ -55,20 +74,34 @@ static inline void svm_axpy_inline(size_t n, double alpha,
     }
 }
 #else
+#define CRATER_LSVM_CAN_AVX2 0
+#endif
+
 static inline double svm_dot_inline(size_t n, const double *a, const double *b) {
+#if CRATER_LSVM_CAN_AVX2
+    if (lsvm_has_avx2_fma()) {
+        return svm_dot_avx2(n, a, b);
+    }
+#endif
     double s = 0.0;
     for (size_t i = 0u; i < n; ++i) {
         s += a[i] * b[i];
     }
     return s;
 }
+
 static inline void svm_axpy_inline(size_t n, double alpha, const double *x,
                                    double *y) {
+#if CRATER_LSVM_CAN_AVX2
+    if (lsvm_has_avx2_fma()) {
+        svm_axpy_avx2(n, alpha, x, y);
+        return;
+    }
+#endif
     for (size_t i = 0u; i < n; ++i) {
         y[i] += alpha * x[i];
     }
 }
-#endif
 
 static inline size_t fast_rng_range(CraterRng *rng, size_t bound) {
     uint64_t r = crater_rng_u64(rng) >> 32u;

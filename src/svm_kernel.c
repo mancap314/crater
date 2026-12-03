@@ -4,14 +4,64 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
-#define CRATER_SVM_AVX2 1
+#define CRATER_KSVM_CAN_AVX2 1
+static inline bool ksvm_has_avx2_fma(void) {
+#if defined(__AVX2__) && defined(__FMA__)
+    return true;
 #else
-#define CRATER_SVM_AVX2 0
+    static atomic_int cached = -1;
+    int v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (CRATER_UNLIKELY(v < 0)) {
+        CraterCpuFeatures f = crater_cpu_features();
+        v = (f.avx2 && f.fma) ? 1 : 0;
+        atomic_store_explicit(&cached, v, memory_order_relaxed);
+    }
+    return v != 0;
+#endif
+}
+
+__attribute__((target("avx2,fma")))
+static void smo_update_grad_avx2(size_t l, double d_ai, double d_aj,
+                                 const double *Ki, const double *Kj,
+                                 const double *y_sgn, double *G) {
+    size_t t = 0u;
+    __m256d vdi = _mm256_set1_pd(d_ai);
+    __m256d vdj = _mm256_set1_pd(d_aj);
+    for (; t + 8u <= l; t += 8u) {
+        __m256d s0 = _mm256_fmadd_pd(
+            vdi, _mm256_loadu_pd(Ki + t),
+            _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t)));
+        __m256d s1 = _mm256_fmadd_pd(
+            vdi, _mm256_loadu_pd(Ki + t + 4u),
+            _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t + 4u)));
+        _mm256_storeu_pd(
+            G + t, _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t), s0,
+                                   _mm256_loadu_pd(G + t)));
+        _mm256_storeu_pd(
+            G + t + 4u,
+            _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t + 4u), s1,
+                            _mm256_loadu_pd(G + t + 4u)));
+    }
+    for (; t + 4u <= l; t += 4u) {
+        __m256d s0 = _mm256_fmadd_pd(
+            vdi, _mm256_loadu_pd(Ki + t),
+            _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t)));
+        _mm256_storeu_pd(
+            G + t, _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t), s0,
+                                   _mm256_loadu_pd(G + t)));
+    }
+    for (; t < l; ++t) {
+        G[t] += y_sgn[t] * (d_ai * Ki[t] + d_aj * Kj[t]);
+    }
+}
+#else
+#define CRATER_KSVM_CAN_AVX2 0
 #endif
 
 /* =========================================================================
@@ -437,37 +487,16 @@ static CraterStatus smo_solve(KernelCache *kc, size_t l, const size_t *sample_id
         double d_ai = (alpha[i_best] - old_ai) * yi;
         double d_aj = (alpha[j_best] - old_aj) * yj;
         if (sample_idx[l - 1u] == l - 1u) {
-            /* Direct SVC case: AVX2/FMA vectorized gradient update */
-            size_t t = 0u;
-#if CRATER_SVM_AVX2
-            __m256d vdi = _mm256_set1_pd(d_ai);
-            __m256d vdj = _mm256_set1_pd(d_aj);
-            for (; t + 8u <= l; t += 8u) {
-                __m256d s0 = _mm256_fmadd_pd(
-                    vdi, _mm256_loadu_pd(Ki + t),
-                    _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t)));
-                __m256d s1 = _mm256_fmadd_pd(
-                    vdi, _mm256_loadu_pd(Ki + t + 4u),
-                    _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t + 4u)));
-                _mm256_storeu_pd(
-                    G + t, _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t), s0,
-                                           _mm256_loadu_pd(G + t)));
-                _mm256_storeu_pd(
-                    G + t + 4u,
-                    _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t + 4u), s1,
-                                    _mm256_loadu_pd(G + t + 4u)));
-            }
-            for (; t + 4u <= l; t += 4u) {
-                __m256d s0 = _mm256_fmadd_pd(
-                    vdi, _mm256_loadu_pd(Ki + t),
-                    _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t)));
-                _mm256_storeu_pd(
-                    G + t, _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t), s0,
-                                           _mm256_loadu_pd(G + t)));
-            }
+            /* Direct SVC case: runtime-dispatched AVX2/FMA gradient update */
+#if CRATER_KSVM_CAN_AVX2
+            if (ksvm_has_avx2_fma()) {
+                smo_update_grad_avx2(l, d_ai, d_aj, Ki, Kj, y_sgn, G);
+            } else
 #endif
-            for (; t < l; ++t) {
-                G[t] += y_sgn[t] * (d_ai * Ki[t] + d_aj * Kj[t]);
+            {
+                for (size_t t = 0u; t < l; ++t) {
+                    G[t] += y_sgn[t] * (d_ai * Ki[t] + d_aj * Kj[t]);
+                }
             }
         } else {
             for (size_t t = 0u; t < l; ++t) {

@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  linux-matrix:
+    name: Linux (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc-release
+            cc: gcc
+            preset: release
+            openblas: false
+          - name: clang-release
+            cc: clang
+            preset: release
+            openblas: false
+          - name: portable-runtime-simd
+            cc: gcc
+            preset: portable
+            openblas: false
+          - name: asan-ubsan
+            cc: gcc
+            preset: asan
+            openblas: false
+          - name: clang-tsan
+            cc: clang
+            preset: tsan
+            openblas: false
+          - name: openblas-lapacke
+            cc: gcc
+            preset: openblas
+            openblas: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake clang
+          if [ "${{ matrix.openblas }}" = "true" ]; then
+            sudo apt-get install -y libopenblas-dev liblapacke-dev pkg-config
+          fi
+
+      - name: Configure
+        env:
+          CC: ${{ matrix.cc }}
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  macos-arm64:
+    name: macOS ARM64 (NEON)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Configure & Build
+        run: |
+          cmake -G Ninja -B build/macos -DCMAKE_BUILD_TYPE=Release -DCRATER_ENABLE_NATIVE_SIMD=OFF
+          cmake --build build/macos
+
+      - name: Test
+        run: ctest --test-dir build/macos --output-on-failure
+
+  sklearn-parity:
+    name: scikit-learn Numerical Parity
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake python3-venv
+
+      - name: Build crater Release
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+
+      - name: Set up Python and run parity suite
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install numpy scipy scikit-learn
+          .venv/bin/python tests/parity/test_sklearn_parity.py

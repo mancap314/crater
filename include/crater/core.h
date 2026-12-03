@@ -50,12 +50,18 @@ const char *crater_status_str(CraterStatus status);
 void crater_error_clear(CraterError *err);
 void crater_error_set(CraterError *err, CraterStatus code, const char *fmt, ...);
 
+/* Thread-local structured error diagnostics populated on API failures. */
+const CraterError *crater_last_error(void);
+void crater_clear_last_error(void);
+CraterStatus crater_set_last_error(CraterStatus code, const char *fmt, ...);
+
 /* Runtime CPU SIMD capability detection (thread-safe, cached). */
 typedef struct CraterCpuFeatures {
     bool sse42;
     bool avx2;
     bool fma;
     bool avx512f;
+    bool neon;
 } CraterCpuFeatures;
 
 CraterCpuFeatures crater_cpu_features(void);

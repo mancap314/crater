@@ -101,18 +101,25 @@ CraterStatus crater_writer_finish_model(CraterWriter *w) {
 
 CraterStatus crater_writer_save_file(const CraterWriter *w, const char *path) {
     if (!w || !path || w->status != CRATER_OK) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "writer_save_file: invalid writer or path");
     }
     FILE *fp = fopen(path, "wb");
     if (!fp) {
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "writer_save_file: failed to open '%s'",
+                                     path);
     }
     if (w->len > 0u && fwrite(w->data, 1u, w->len, fp) != w->len) {
         fclose(fp);
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "writer_save_file: short write to '%s'",
+                                     path);
     }
     if (fclose(fp) != 0) {
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "writer_save_file: fclose failed on '%s'",
+                                     path);
     }
     return CRATER_OK;
 }
@@ -209,37 +216,50 @@ void crater_reader_init(CraterReader *r, const uint8_t *data, size_t len) {
 CraterStatus crater_reader_load_file(const char *path, uint8_t **out_buf,
                                      size_t *out_len) {
     if (!path || !out_buf || !out_len) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "reader_load_file: null argument");
     }
     *out_buf = NULL;
     *out_len = 0u;
     FILE *fp = fopen(path, "rb");
     if (!fp) {
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "reader_load_file: failed to open '%s'",
+                                     path);
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "reader_load_file: fseek failed on '%s'",
+                                     path);
     }
     long sz = ftell(fp);
     if (sz < 0) {
         fclose(fp);
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "reader_load_file: ftell failed on '%s'",
+                                     path);
     }
     if (fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "reader_load_file: rewind failed on '%s'",
+                                     path);
     }
     size_t len = (size_t)sz;
     uint8_t *buf = (uint8_t *)malloc(len > 0u ? len : 1u);
     if (!buf) {
         fclose(fp);
-        return CRATER_ERR_OOM;
+        return crater_set_last_error(CRATER_ERR_OOM,
+                                     "reader_load_file: OOM allocating %zu bytes",
+                                     len);
     }
     if (len > 0u && fread(buf, 1u, len, fp) != len) {
         free(buf);
         fclose(fp);
-        return CRATER_ERR_IO;
+        return crater_set_last_error(CRATER_ERR_IO,
+                                     "reader_load_file: short read from '%s'",
+                                     path);
     }
     fclose(fp);
     *out_buf = buf;
@@ -254,26 +274,38 @@ CraterStatus crater_reader_verify_model(CraterReader *r,
         if (r) {
             r->status = CRATER_ERR_FORMAT;
         }
-        return CRATER_ERR_FORMAT;
+        return crater_set_last_error(CRATER_ERR_FORMAT,
+                                     "model header truncated (len < 16 bytes)");
     }
     uint32_t magic = crater_read_u32(r);
     uint32_t version = crater_read_u32(r);
     uint32_t kind = crater_read_u32(r);
     uint32_t stored_crc = crater_read_u32(r);
-    if (r->status != CRATER_OK || magic != CRATER_SER_MAGIC ||
-        version != CRATER_SER_VERSION) {
+    if (r->status != CRATER_OK || magic != CRATER_SER_MAGIC) {
         r->status = CRATER_ERR_FORMAT;
-        return CRATER_ERR_FORMAT;
+        return crater_set_last_error(CRATER_ERR_FORMAT,
+                                     "invalid CRTR magic (0x%08x)", magic);
+    }
+    if (version != CRATER_SER_VERSION) {
+        r->status = CRATER_ERR_FORMAT;
+        return crater_set_last_error(CRATER_ERR_FORMAT,
+                                     "unsupported CRTR format version %u",
+                                     version);
     }
     if (expected_kind != CRATER_MODEL_UNKNOWN &&
         kind != (uint32_t)expected_kind) {
         r->status = CRATER_ERR_FORMAT;
-        return CRATER_ERR_FORMAT;
+        return crater_set_last_error(CRATER_ERR_FORMAT,
+                                     "model kind mismatch: expected %u, got %u",
+                                     (unsigned)expected_kind, kind);
     }
     uint32_t actual_crc = crater_crc32(r->data + 16u, r->len - 16u);
     if (actual_crc != stored_crc) {
         r->status = CRATER_ERR_FORMAT;
-        return CRATER_ERR_FORMAT;
+        return crater_set_last_error(
+            CRATER_ERR_FORMAT,
+            "CRC32 checksum mismatch (stored 0x%08x != actual 0x%08x)",
+            stored_crc, actual_crc);
     }
     if (out_kind) {
         *out_kind = (CraterModelKind)kind;

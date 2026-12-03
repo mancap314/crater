@@ -88,3 +88,43 @@ A pure C11 classical machine learning library with dual math backend (zero-depen
 - [x] Verify OpenBLAS backend builds cleanly (and passes CMake configuration checks) alongside zero-dependency default backend.
 - [x] Initialize git repository, create public GitHub repo `mancap314/crater` with MIT license, set repository description/summary and topics, and push clean history.
 - [x] Present final summary: implemented algorithms, test & parity results, and head-to-head performance benchmarks.
+
+---
+
+# v1.0.0 Milestone Roadmap
+
+## Phase 9 (M1): Portability, Runtime SIMD Dispatch & CI
+- [x] Implement runtime AVX2/FMA multi-versioning (`__attribute__((target("avx2,fma")))`) via `crater_cpu_features()` in `src/math/blas.c`, `src/preprocess.c`, `src/svm_linear.c`, `src/svm_kernel.c`, and `src/kmeans.c`, plus ARM64 NEON kernels.
+- [x] Add thread-local structured error context (`crater_last_error()`, `crater_clear_last_error()`) populated across validation/numerical error paths.
+- [x] Add GitHub Actions CI workflow (`.github/workflows/ci.yml`) covering GCC/Clang Release, ASan/UBSan, Clang TSAN, live OpenBLAS+LAPACKE, portable non-native `x86-64` runtime dispatch, macOS ARM64, and `scikit-learn` parity.
+- [x] Verify portable non-native build (`CRATER_ENABLE_NATIVE_SIMD=OFF`) dispatches AVX2/FMA at runtime and passes all tests.
+
+## Phase 10 (M2): Production HistGBDT, Direct Zero-Copy `crunch` Ingest & Model Inspection
+- [ ] Upgrade HistGBDT: native `NaN` missing-value optimal split routing (`default_left`), validation-based early stopping (`validation_fraction`, `n_iter_no_change`), `l1_regularization`, `colsample_bytree`, `subsample`, MAE/Quantile regression losses, and native Fisher categorical splits (`CR_TYPE_DICT`).
+- [ ] Add direct zero-copy `CraterColumnarView` fit entry points (`*_fit_columnar`) for CART, Random Forest, HistGBDT, and Scalers, wired into `crater_crunch.h`.
+- [ ] Add `feature_importances` (MDI) on CART/RF/HistGBDT, model-agnostic `crater_permutation_importance`, Random Forest `oob_score`, and Platt-scaling `crater_svc_predict_proba`.
+- [ ] Write Phase 10 unit & integration tests and verify under Release + ASan/UBSan.
+
+## Phase 11 (M3): Sample/Class Weights, Full Serializable `CraterPipeline` & `GridSearchCV`
+- [ ] Add nullable `const double *sample_weight` parameter to `fit` functions across Linear/Ridge/Lasso/ElasticNet/Logistic, SVMs, CART, Random Forest, HistGBDT, k-Means, and weighted metrics, plus balanced `class_weight` support.
+- [ ] Upgrade `CraterPipeline` to attach a final estimator (`fit`, `predict`, `predict_proba`) with single-artifact `crater_pipeline_save`/`load`.
+- [ ] Implement `CraterColumnTransformer` for mixed numeric & categorical column transforms.
+- [ ] Implement parallel `CraterGridSearchCV` & `CraterRandomizedSearchCV` (`include/crater/search.h`, `src/search.c`).
+- [ ] Write Phase 11 unit tests and verify under Release + ASan/UBSan.
+
+## Phase 12 (M4): Sparse CSR Support & Additional Classical Estimators
+- [ ] Implement `CraterCsrMatrix` (`include/crater/sparse.h`, `src/sparse.c`) with AVX2 sparse-dense BLAS and sparse fit/predict paths (Ridge, Lasso, ElasticNet, Logistic, LinearSVC/SVR, TruncatedSVD, sparse OneHotEncoder).
+- [ ] Implement `CraterGaussianNB` & `CraterMultinomialNB` (`include/crater/naive_bayes.h`, `src/naive_bayes.c`).
+- [ ] Implement `CraterDBSCAN` (`src/dbscan.c`) backed by KD-Tree radius queries.
+- [ ] Implement `CraterTruncatedSVD` (`include/crater/decomposition.h`, `src/pca.c`) and multi-output regression helpers.
+- [ ] Write Phase 12 unit tests and verify under Release + ASan/UBSan.
+
+## Phase 13 (M5): Hardening, Deserializer Fuzzing & Expanded Parity/Benchmarks
+- [ ] Write comprehensive edge-case & numerical torture test suite (`tests/test_edge_cases.c`).
+- [ ] Build & run Clang `libFuzzer` + ASan harnesses (`fuzz/fuzz_deserialize.c`) across all binary deserializers + add frozen v1.0 `.crtr` backward-compatibility test (`tests/test_format_compat.c`).
+- [ ] Expand `scikit-learn` numerical parity suite to 60+ cases covering all new v1.0 estimators and features.
+- [ ] Run updated head-to-head benchmarks vs `scikit-learn`.
+
+## Phase 14 (M6): Packaging, ABI Freeze & v1.0.0 Release
+- [ ] Add `CRATER_API` symbol visibility, `BUILD_SHARED_LIBS` (`SOVERSION 1`), CMake `install()` / `craterConfig.cmake` / `crater.pc`, and verify downstream `find_package(crater 1.0 REQUIRED)`.
+- [ ] Bump version to `1.0.0`, write `docs/FORMAT.md`, update `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and publish `v1.0.0` GitHub Release.

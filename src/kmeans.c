@@ -4,13 +4,31 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
-static inline double km_dist_sq(size_t n, const double *CRATER_RESTRICT a,
-                                const double *CRATER_RESTRICT b) {
+#define CRATER_KM_CAN_AVX2 1
+static inline bool km_has_avx2_fma(void) {
+#if defined(__AVX2__) && defined(__FMA__)
+    return true;
+#else
+    static atomic_int cached = -1;
+    int v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (CRATER_UNLIKELY(v < 0)) {
+        CraterCpuFeatures f = crater_cpu_features();
+        v = (f.avx2 && f.fma) ? 1 : 0;
+        atomic_store_explicit(&cached, v, memory_order_relaxed);
+    }
+    return v != 0;
+#endif
+}
+
+__attribute__((target("avx2,fma")))
+static double km_dist_sq_avx2(size_t n, const double *CRATER_RESTRICT a,
+                              const double *CRATER_RESTRICT b) {
     size_t i = 0u;
     __m256d s0 = _mm256_setzero_pd();
     __m256d s1 = _mm256_setzero_pd();
@@ -37,10 +55,17 @@ static inline double km_dist_sq(size_t n, const double *CRATER_RESTRICT a,
     return sum;
 }
 #else
+#define CRATER_KM_CAN_AVX2 0
+#endif
+
 static inline double km_dist_sq(size_t n, const double *a, const double *b) {
+#if CRATER_KM_CAN_AVX2
+    if (km_has_avx2_fma()) {
+        return km_dist_sq_avx2(n, a, b);
+    }
+#endif
     return crater_dist_sq(n, a, b);
 }
-#endif
 
 typedef struct KppDistCtx {
     const CraterMatrixView *X;

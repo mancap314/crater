@@ -9,8 +9,34 @@
 
 static void test_core_arena_rng(void) {
     CraterCpuFeatures cpu = crater_cpu_features();
+    const char *backend = crater_math_backend_name();
+    TEST_ASSERT(backend != NULL && strlen(backend) > 0u);
+#if defined(__x86_64__)
+    if (cpu.avx2 && cpu.fma) {
+        TEST_ASSERT(strstr(backend, "AVX2") != NULL ||
+                    strstr(backend, "OpenBLAS") != NULL);
+    }
+#endif
     (void)cpu;
-    TEST_ASSERT(crater_math_backend_name() != NULL);
+
+    /* Thread-local error diagnostics */
+    crater_clear_last_error();
+    TEST_ASSERT(crater_last_error()->code == CRATER_OK);
+    TEST_ASSERT(crater_matrix_init(NULL, 4u, 4u) == CRATER_ERR_INVALID_ARG);
+    TEST_ASSERT(crater_last_error()->code == CRATER_ERR_INVALID_ARG);
+    TEST_ASSERT(strlen(crater_last_error()->message) > 0u);
+    crater_clear_last_error();
+    TEST_ASSERT(crater_last_error()->code == CRATER_OK);
+
+    /* Corrupted serialization header sets structured error */
+    uint8_t bad[16] = {0};
+    CraterReader rd;
+    crater_reader_init(&rd, bad, sizeof(bad));
+    TEST_ASSERT(crater_reader_verify_model(&rd, CRATER_MODEL_LINEAR_REG, NULL) ==
+                CRATER_ERR_FORMAT);
+    TEST_ASSERT(crater_last_error()->code == CRATER_ERR_FORMAT);
+    TEST_ASSERT(strstr(crater_last_error()->message, "magic") != NULL);
+    crater_clear_last_error();
 
     CraterArena arena;
     crater_arena_init(&arena, 4096u);

@@ -66,8 +66,32 @@ void crater_error_set(CraterError *err, CraterStatus code, const char *fmt,
     va_end(args);
 }
 
+static _Thread_local CraterError g_last_err = {CRATER_OK, ""};
+
+const CraterError *crater_last_error(void) {
+    return &g_last_err;
+}
+
+void crater_clear_last_error(void) {
+    crater_error_clear(&g_last_err);
+}
+
+CraterStatus crater_set_last_error(CraterStatus code, const char *fmt, ...) {
+    g_last_err.code = code;
+    if (!fmt) {
+        snprintf(g_last_err.message, sizeof(g_last_err.message), "%s",
+                 crater_status_str(code));
+        return code;
+    }
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(g_last_err.message, sizeof(g_last_err.message), fmt, args);
+    va_end(args);
+    return code;
+}
+
 static atomic_int g_cpu_init = 0;
-static CraterCpuFeatures g_cpu_features = {false, false, false, false};
+static CraterCpuFeatures g_cpu_features = {false, false, false, false, false};
 
 CraterCpuFeatures crater_cpu_features(void) {
     if (atomic_load_explicit(&g_cpu_init, memory_order_acquire) == 2) {
@@ -77,7 +101,7 @@ CraterCpuFeatures crater_cpu_features(void) {
     if (atomic_compare_exchange_strong_explicit(&g_cpu_init, &expected, 1,
                                                 memory_order_acq_rel,
                                                 memory_order_acquire)) {
-        CraterCpuFeatures f = {false, false, false, false};
+        CraterCpuFeatures f = {false, false, false, false, false};
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
         unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
         unsigned int max_leaf = __get_cpuid_max(0, NULL);
@@ -94,6 +118,8 @@ CraterCpuFeatures crater_cpu_features(void) {
                 f.avx512f = (ebx7 & (1u << 16u)) != 0u;
             }
         }
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        f.neon = true;
 #endif
         g_cpu_features = f;
         atomic_store_explicit(&g_cpu_init, 2, memory_order_release);
@@ -111,8 +137,14 @@ const char *crater_math_backend_name(void) {
     return "OpenBLAS + Native C11 LAPACK";
 #elif defined(__AVX2__) && defined(__FMA__)
     return "Native C11 + AVX2/FMA";
-#elif defined(__AVX2__)
-    return "Native C11 + AVX2";
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    CraterCpuFeatures f = crater_cpu_features();
+    if (f.avx2 && f.fma) {
+        return "Native C11 + AVX2/FMA (runtime)";
+    }
+    return "Native C11 (Scalar)";
+#elif defined(__aarch64__)
+    return "Native C11 + ARM64 NEON";
 #else
     return "Native C11 (Scalar)";
 #endif
@@ -306,7 +338,8 @@ void crater_rng_shuffle_size(CraterRng *rng, size_t *arr, size_t n) {
 
 CraterStatus crater_matrix_init(CraterMatrix *m, size_t n_rows, size_t n_cols) {
     if (!m) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(CRATER_ERR_INVALID_ARG,
+                                     "crater_matrix_init: null matrix pointer");
     }
     memset(m, 0, sizeof(*m));
     m->n_rows = n_rows;
@@ -318,7 +351,9 @@ CraterStatus crater_matrix_init(CraterMatrix *m, size_t n_rows, size_t n_cols) {
         return CRATER_OK;
     }
     if (n_rows > SIZE_MAX / n_cols || (n_rows * n_cols) > SIZE_MAX / sizeof(double)) {
-        return CRATER_ERR_OOM;
+        return crater_set_last_error(
+            CRATER_ERR_OOM, "crater_matrix_init: size overflow (%zu x %zu)",
+            n_rows, n_cols);
     }
     m->data = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
                                              n_rows * n_cols * sizeof(double));
@@ -326,7 +361,9 @@ CraterStatus crater_matrix_init(CraterMatrix *m, size_t n_rows, size_t n_cols) {
         m->n_rows = 0u;
         m->n_cols = 0u;
         m->stride = 0u;
-        return CRATER_ERR_OOM;
+        return crater_set_last_error(
+            CRATER_ERR_OOM, "crater_matrix_init: allocation failed (%zu x %zu)",
+            n_rows, n_cols);
     }
     return CRATER_OK;
 }

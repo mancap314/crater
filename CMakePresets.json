@@ -14,6 +14,18 @@
       }
     },
     {
+      "name": "portable",
+      "displayName": "Release (Portable x86-64 / ARM64 with Runtime SIMD Dispatch)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/portable",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CRATER_ENABLE_NATIVE_SIMD": "OFF",
+        "CRATER_ENABLE_OPENBLAS": "OFF",
+        "CRATER_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
       "name": "openblas",
       "displayName": "Release (OpenBLAS + LAPACKE Backend)",
       "generator": "Ninja",
@@ -53,6 +65,7 @@
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
+    { "name": "portable", "configurePreset": "portable" },
     { "name": "openblas", "configurePreset": "openblas" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "tsan", "configurePreset": "tsan" }
@@ -61,6 +74,11 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "portable",
+      "configurePreset": "portable",
       "output": { "outputOnFailure": true }
     },
     {

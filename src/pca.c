@@ -48,7 +48,9 @@ static void svd_flip_components(double *components, size_t k, size_t d) {
 
 CraterStatus crater_pca_fit(CraterPCA *m, const CraterMatrixView *X) {
     if (!m || !X || !X->data || X->n_rows < 2u || X->n_cols == 0u) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_pca_fit: requires non-null X with n_rows >= 2 and n_cols >= 1");
     }
     size_t req = m->n_components_req;
     bool whiten = m->whiten;

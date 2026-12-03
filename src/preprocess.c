@@ -4,14 +4,94 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
-#define CRATER_PP_AVX2 1
+#define CRATER_PP_CAN_AVX2 1
+#define CRATER_PP_AVX2_TARGET __attribute__((target("avx2,fma")))
+static inline bool pp_has_avx2_fma(void) {
+#if defined(__AVX2__) && defined(__FMA__)
+    return true;
 #else
-#define CRATER_PP_AVX2 0
+    static atomic_int cached = -1;
+    int v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (CRATER_UNLIKELY(v < 0)) {
+        CraterCpuFeatures f = crater_cpu_features();
+        v = (f.avx2 && f.fma) ? 1 : 0;
+        atomic_store_explicit(&cached, v, memory_order_relaxed);
+    }
+    return v != 0;
+#endif
+}
+
+CRATER_PP_AVX2_TARGET
+static void pp_add_row_avx2(double *acc, const double *row, size_t d) {
+    size_t j = 0u;
+    for (; j + 4u <= d; j += 4u) {
+        __m256d m = _mm256_loadu_pd(acc + j);
+        m = _mm256_add_pd(m, _mm256_loadu_pd(row + j));
+        _mm256_storeu_pd(acc + j, m);
+    }
+    for (; j < d; ++j) {
+        acc[j] += row[j];
+    }
+}
+
+CRATER_PP_AVX2_TARGET
+static void pp_var_row_avx2(double *acc, const double *row, const double *mean,
+                            size_t d) {
+    size_t j = 0u;
+    for (; j + 4u <= d; j += 4u) {
+        __m256d diff =
+            _mm256_sub_pd(_mm256_loadu_pd(row + j), _mm256_loadu_pd(mean + j));
+        __m256d v = _mm256_loadu_pd(acc + j);
+        v = _mm256_fmadd_pd(diff, diff, v);
+        _mm256_storeu_pd(acc + j, v);
+    }
+    for (; j < d; ++j) {
+        double diff = row[j] - mean[j];
+        acc[j] += diff * diff;
+    }
+}
+
+CRATER_PP_AVX2_TARGET
+static void pp_affine_rows_avx2(size_t start, size_t end,
+                                const CraterMatrixView *X, CraterMatrix *X_out,
+                                const double *shift, const double *mul,
+                                bool subtract_shift) {
+    const size_t d = X->n_cols;
+    for (size_t i = start; i < end; ++i) {
+        const double *src = X->data + i * X->stride;
+        double *dst = X_out->data + i * X_out->stride;
+        size_t j = 0u;
+        if (subtract_shift) {
+            for (; j + 4u <= d; j += 4u) {
+                __m256d v = _mm256_sub_pd(_mm256_loadu_pd(src + j),
+                                          _mm256_loadu_pd(shift + j));
+                v = _mm256_mul_pd(v, _mm256_loadu_pd(mul + j));
+                _mm256_storeu_pd(dst + j, v);
+            }
+            for (; j < d; ++j) {
+                dst[j] = (src[j] - shift[j]) * mul[j];
+            }
+        } else {
+            for (; j + 4u <= d; j += 4u) {
+                __m256d v = _mm256_fmadd_pd(_mm256_loadu_pd(src + j),
+                                            _mm256_loadu_pd(mul + j),
+                                            _mm256_loadu_pd(shift + j));
+                _mm256_storeu_pd(dst + j, v);
+            }
+            for (; j < d; ++j) {
+                dst[j] = src[j] * mul[j] + shift[j];
+            }
+        }
+    }
+}
+#else
+#define CRATER_PP_CAN_AVX2 0
 #endif
 
 static int cmp_f64(const void *a, const void *b) {
@@ -89,17 +169,17 @@ static void std_mean_worker(size_t start, size_t end, size_t worker_id,
     const StdFitCtx *ctx = (const StdFitCtx *)ctx_ptr;
     size_t d = ctx->X->n_cols;
     double *acc = ctx->t_acc + worker_id * d;
+#if CRATER_PP_CAN_AVX2
+    if (pp_has_avx2_fma()) {
+        for (size_t i = start; i < end; ++i) {
+            pp_add_row_avx2(acc, ctx->X->data + i * ctx->X->stride, d);
+        }
+        return;
+    }
+#endif
     for (size_t i = start; i < end; ++i) {
         const double *row = ctx->X->data + i * ctx->X->stride;
-        size_t j = 0u;
-#if CRATER_PP_AVX2
-        for (; j + 4u <= d; j += 4u) {
-            __m256d m = _mm256_loadu_pd(acc + j);
-            m = _mm256_add_pd(m, _mm256_loadu_pd(row + j));
-            _mm256_storeu_pd(acc + j, m);
-        }
-#endif
-        for (; j < d; ++j) {
+        for (size_t j = 0u; j < d; ++j) {
             acc[j] += row[j];
         }
     }
@@ -111,19 +191,17 @@ static void std_var_worker(size_t start, size_t end, size_t worker_id,
     size_t d = ctx->X->n_cols;
     const double *mean = ctx->mean;
     double *acc = ctx->t_acc + worker_id * d;
+#if CRATER_PP_CAN_AVX2
+    if (pp_has_avx2_fma()) {
+        for (size_t i = start; i < end; ++i) {
+            pp_var_row_avx2(acc, ctx->X->data + i * ctx->X->stride, mean, d);
+        }
+        return;
+    }
+#endif
     for (size_t i = start; i < end; ++i) {
         const double *row = ctx->X->data + i * ctx->X->stride;
-        size_t j = 0u;
-#if CRATER_PP_AVX2
-        for (; j + 4u <= d; j += 4u) {
-            __m256d diff =
-                _mm256_sub_pd(_mm256_loadu_pd(row + j), _mm256_loadu_pd(mean + j));
-            __m256d v = _mm256_loadu_pd(acc + j);
-            v = _mm256_fmadd_pd(diff, diff, v);
-            _mm256_storeu_pd(acc + j, v);
-        }
-#endif
-        for (; j < d; ++j) {
+        for (size_t j = 0u; j < d; ++j) {
             double diff = row[j] - mean[j];
             acc[j] += diff * diff;
         }
@@ -133,7 +211,9 @@ static void std_var_worker(size_t start, size_t end, size_t worker_id,
 CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
                                         const CraterMatrixView *X) {
     if (!s || !X || !X->data || X->n_rows == 0u || X->n_cols == 0u) {
-        return CRATER_ERR_INVALID_ARG;
+        return crater_set_last_error(
+            CRATER_ERR_INVALID_ARG,
+            "crater_standard_scaler_fit: invalid scaler or empty matrix");
     }
     bool wm = s->with_mean, ws = s->with_std;
     crater_standard_scaler_destroy(s);
@@ -182,17 +262,18 @@ CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
     }
 
     /* Serial two-pass numerically stable mean & population variance */
+#if CRATER_PP_CAN_AVX2
+    bool use_avx2 = pp_has_avx2_fma();
+#endif
     for (size_t i = 0u; i < n; ++i) {
         const double *row = X->data + i * X->stride;
-        size_t j = 0u;
-#if CRATER_PP_AVX2
-        for (; j + 4u <= d; j += 4u) {
-            __m256d m = _mm256_loadu_pd(s->mean + j);
-            m = _mm256_add_pd(m, _mm256_loadu_pd(row + j));
-            _mm256_storeu_pd(s->mean + j, m);
+#if CRATER_PP_CAN_AVX2
+        if (use_avx2) {
+            pp_add_row_avx2(s->mean, row, d);
+            continue;
         }
 #endif
-        for (; j < d; ++j) {
+        for (size_t j = 0u; j < d; ++j) {
             s->mean[j] += row[j];
         }
     }
@@ -202,17 +283,13 @@ CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
 
     for (size_t i = 0u; i < n; ++i) {
         const double *row = X->data + i * X->stride;
-        size_t j = 0u;
-#if CRATER_PP_AVX2
-        for (; j + 4u <= d; j += 4u) {
-            __m256d diff =
-                _mm256_sub_pd(_mm256_loadu_pd(row + j), _mm256_loadu_pd(s->mean + j));
-            __m256d v = _mm256_loadu_pd(s->var + j);
-            v = _mm256_fmadd_pd(diff, diff, v);
-            _mm256_storeu_pd(s->var + j, v);
+#if CRATER_PP_CAN_AVX2
+        if (use_avx2) {
+            pp_var_row_avx2(s->var, row, s->mean, d);
+            continue;
         }
 #endif
-        for (; j < d; ++j) {
+        for (size_t j = 0u; j < d; ++j) {
             double diff = row[j] - s->mean[j];
             s->var[j] += diff * diff;
         }
@@ -238,34 +315,23 @@ static void affine_scale_worker(size_t start, size_t end, size_t worker_id,
                                 void *ctx_ptr) {
     (void)worker_id;
     const AffineScaleCtx *ctx = (const AffineScaleCtx *)ctx_ptr;
+#if CRATER_PP_CAN_AVX2
+    if (pp_has_avx2_fma()) {
+        pp_affine_rows_avx2(start, end, ctx->X, ctx->X_out, ctx->shift,
+                            ctx->mul, ctx->subtract_shift);
+        return;
+    }
+#endif
     const size_t d = ctx->X->n_cols;
     for (size_t i = start; i < end; ++i) {
         const double *src = ctx->X->data + i * ctx->X->stride;
         double *dst = ctx->X_out->data + i * ctx->X_out->stride;
-        size_t j = 0u;
-#if CRATER_PP_AVX2
         if (ctx->subtract_shift) {
-            for (; j + 4u <= d; j += 4u) {
-                __m256d v = _mm256_sub_pd(_mm256_loadu_pd(src + j),
-                                          _mm256_loadu_pd(ctx->shift + j));
-                v = _mm256_mul_pd(v, _mm256_loadu_pd(ctx->mul + j));
-                _mm256_storeu_pd(dst + j, v);
-            }
-        } else {
-            for (; j + 4u <= d; j += 4u) {
-                __m256d v = _mm256_fmadd_pd(_mm256_loadu_pd(src + j),
-                                            _mm256_loadu_pd(ctx->mul + j),
-                                            _mm256_loadu_pd(ctx->shift + j));
-                _mm256_storeu_pd(dst + j, v);
-            }
-        }
-#endif
-        if (ctx->subtract_shift) {
-            for (; j < d; ++j) {
+            for (size_t j = 0u; j < d; ++j) {
                 dst[j] = (src[j] - ctx->shift[j]) * ctx->mul[j];
             }
         } else {
-            for (; j < d; ++j) {
+            for (size_t j = 0u; j < d; ++j) {
                 dst[j] = src[j] * ctx->mul[j] + ctx->shift[j];
             }
         }
