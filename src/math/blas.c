@@ -204,6 +204,7 @@ double crater_ddot(size_t n, const double *x, const double *y) {
     }
     return sum;
 #endif
+#if !CRATER_USE_NEON
     double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
     size_t i = 0u;
     for (; i + 4u <= n; i += 4u) {
@@ -217,6 +218,7 @@ double crater_ddot(size_t n, const double *x, const double *y) {
         sum += x[i] * y[i];
     }
     return sum;
+#endif
 }
 
 double crater_dnrm2_sq(size_t n, const double *x) {
@@ -251,9 +253,11 @@ void crater_daxpy(size_t n, double alpha, const double *x, double *y) {
     }
     return;
 #endif
+#if !CRATER_USE_NEON
     for (size_t i = 0u; i < n; ++i) {
         y[i] += alpha * x[i];
     }
+#endif
 }
 
 void crater_dscal(size_t n, double alpha, double *x) {
@@ -287,9 +291,11 @@ void crater_dscal(size_t n, double alpha, double *x) {
     }
     return;
 #endif
+#if !CRATER_USE_NEON
     for (size_t i = 0u; i < n; ++i) {
         x[i] *= alpha;
     }
+#endif
 }
 
 double crater_dist_sq(size_t n, const double *x, const double *y) {
@@ -311,12 +317,14 @@ double crater_dist_sq(size_t n, const double *x, const double *y) {
     }
     return sum;
 #endif
+#if !CRATER_USE_NEON
     double sum = 0.0;
     for (size_t i = 0u; i < n; ++i) {
         double d = x[i] - y[i];
         sum += d * d;
     }
     return sum;
+#endif
 }
 
 double crater_dist_l1(size_t n, const double *x, const double *y) {
@@ -337,11 +345,13 @@ double crater_dist_l1(size_t n, const double *x, const double *y) {
     }
     return sum;
 #endif
+#if !CRATER_USE_NEON
     double sum = 0.0;
     for (size_t i = 0u; i < n; ++i) {
         sum += fabs(x[i] - y[i]);
     }
     return sum;
+#endif
 }
 
 #if !defined(CRATER_HAVE_OPENBLAS)
@@ -705,6 +715,7 @@ static void microkernel_6x8(size_t kc, double alpha,
     }
     return;
 #endif
+#if !CRATER_USE_NEON
     double acc[GEMM_MR][GEMM_NR];
     memset(acc, 0, sizeof(acc));
     for (size_t p = 0u; p < kc; ++p) {
@@ -722,6 +733,7 @@ static void microkernel_6x8(size_t kc, double alpha,
             C[r * ldc + c] += alpha * acc[r][c];
         }
     }
+#endif
 }
 
 typedef struct GemmParallelCtx {
