@@ -1,0 +1,82 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release (Native AVX2/FMA, Zero-Dependency)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CRATER_ENABLE_NATIVE_SIMD": "ON",
+        "CRATER_ENABLE_OPENBLAS": "OFF",
+        "CRATER_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
+      "name": "openblas",
+      "displayName": "Release (OpenBLAS + LAPACKE Backend)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/openblas",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CRATER_ENABLE_NATIVE_SIMD": "ON",
+        "CRATER_ENABLE_OPENBLAS": "ON",
+        "CRATER_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "Debug + ASan/UBSan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CRATER_ENABLE_NATIVE_SIMD": "OFF",
+        "CRATER_ENABLE_OPENBLAS": "OFF",
+        "CRATER_ENABLE_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug + ThreadSanitizer",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "clang",
+        "CRATER_ENABLE_NATIVE_SIMD": "OFF",
+        "CRATER_ENABLE_OPENBLAS": "OFF",
+        "CRATER_ENABLE_TSAN": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "release" },
+    { "name": "openblas", "configurePreset": "openblas" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "tsan", "configurePreset": "tsan" }
+  ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "openblas",
+      "configurePreset": "openblas",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

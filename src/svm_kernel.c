@@ -1,0 +1,1151 @@
+#include "crater/svm.h"
+#include "crater/math.h"
+#include "crater/preprocess.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__AVX2__) && defined(__FMA__)
+#include <immintrin.h>
+#define CRATER_SVM_AVX2 1
+#else
+#define CRATER_SVM_AVX2 0
+#endif
+
+/* =========================================================================
+ * Kernel Evaluation & LRU Kernel Row Cache
+ * ========================================================================= */
+static double compute_gamma_scale(const CraterMatrixView *X) {
+    size_t n = X->n_rows, d = X->n_cols;
+    size_t total = n * d;
+    if (total == 0u) {
+        return 1.0;
+    }
+    double mean = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        const double *row = X->data + i * X->stride;
+        for (size_t j = 0u; j < d; ++j) {
+            mean += row[j];
+        }
+    }
+    mean /= (double)total;
+    double var = 0.0;
+    for (size_t i = 0u; i < n; ++i) {
+        const double *row = X->data + i * X->stride;
+        for (size_t j = 0u; j < d; ++j) {
+            double diff = row[j] - mean;
+            var += diff * diff;
+        }
+    }
+    var /= (double)total;
+    if (var <= 1e-15) {
+        return 1.0 / (double)d;
+    }
+    return 1.0 / ((double)d * var);
+}
+
+static inline double eval_kernel_pair(CraterKernelType kt, double gamma,
+                                      double coef0, int degree, size_t d,
+                                      const double *a, double norm_a,
+                                      const double *b, double norm_b) {
+    if (kt == CRATER_KERNEL_RBF) {
+        double d2 = norm_a + norm_b - 2.0 * crater_ddot(d, a, b);
+        if (d2 < 0.0) {
+            d2 = 0.0;
+        }
+        return exp(-gamma * d2);
+    }
+    double dot = crater_ddot(d, a, b);
+    if (kt == CRATER_KERNEL_LINEAR) {
+        return dot;
+    }
+    if (kt == CRATER_KERNEL_POLY) {
+        return pow(gamma * dot + coef0, (double)degree);
+    }
+    return tanh(gamma * dot + coef0);
+}
+
+typedef struct KernelCacheNode {
+    int prev;
+    int next;
+    double *row; /* length n_samples */
+} KernelCacheNode;
+
+typedef struct KernelCache {
+    size_t n_samples;
+    size_t d;
+    size_t stride;
+    const double *X;
+    double *x_norms;
+    CraterKernelType kt;
+    double gamma;
+    double coef0;
+    int degree;
+
+    size_t max_rows;
+    size_t used_rows;
+    int lru_head; /* most recently used */
+    int lru_tail; /* least recently used */
+    KernelCacheNode *nodes;
+} KernelCache;
+
+static CraterStatus kcache_init(KernelCache *kc, const double *X, size_t n,
+                                size_t d, size_t stride, CraterKernelType kt,
+                                double gamma, double coef0, int degree,
+                                size_t cache_mb) {
+    memset(kc, 0, sizeof(*kc));
+    kc->n_samples = n;
+    kc->d = d;
+    kc->stride = stride;
+    kc->X = X;
+    kc->kt = kt;
+    kc->gamma = gamma;
+    kc->coef0 = coef0;
+    kc->degree = degree;
+    kc->lru_head = -1;
+    kc->lru_tail = -1;
+
+    size_t bytes = (cache_mb > 0u ? cache_mb : 64u) * 1024u * 1024u;
+    size_t row_bytes = n * sizeof(double);
+    kc->max_rows = row_bytes > 0u ? (bytes / row_bytes) : n;
+    if (kc->max_rows < 4u) {
+        kc->max_rows = 4u;
+    }
+    if (kc->max_rows > n) {
+        kc->max_rows = n;
+    }
+
+    kc->x_norms =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, n * sizeof(double));
+    kc->nodes = (KernelCacheNode *)calloc(n, sizeof(KernelCacheNode));
+    if (!kc->x_norms || !kc->nodes) {
+        crater_aligned_free(kc->x_norms);
+        free(kc->nodes);
+        return CRATER_ERR_OOM;
+    }
+    for (size_t i = 0u; i < n; ++i) {
+        kc->x_norms[i] = crater_dnrm2_sq(d, X + i * stride);
+        kc->nodes[i].prev = -1;
+        kc->nodes[i].next = -1;
+    }
+    return CRATER_OK;
+}
+
+static void kcache_destroy(KernelCache *kc) {
+    if (!kc) {
+        return;
+    }
+    if (kc->nodes) {
+        for (size_t i = 0u; i < kc->n_samples; ++i) {
+            crater_aligned_free(kc->nodes[i].row);
+        }
+        free(kc->nodes);
+    }
+    crater_aligned_free(kc->x_norms);
+    memset(kc, 0, sizeof(*kc));
+}
+
+static void kcache_move_to_front(KernelCache *kc, int idx) {
+    if (kc->lru_head == idx) {
+        return;
+    }
+    KernelCacheNode *nd = &kc->nodes[idx];
+    if (nd->prev >= 0) {
+        kc->nodes[nd->prev].next = nd->next;
+    }
+    if (nd->next >= 0) {
+        kc->nodes[nd->next].prev = nd->prev;
+    }
+    if (kc->lru_tail == idx) {
+        kc->lru_tail = nd->prev;
+    }
+    nd->prev = -1;
+    nd->next = kc->lru_head;
+    if (kc->lru_head >= 0) {
+        kc->nodes[kc->lru_head].prev = idx;
+    }
+    kc->lru_head = idx;
+    if (kc->lru_tail < 0) {
+        kc->lru_tail = idx;
+    }
+}
+
+static const double *kcache_get_row(KernelCache *kc, size_t i) {
+    int idx = (int)i;
+    if (kc->nodes[idx].row) {
+        kcache_move_to_front(kc, idx);
+        return kc->nodes[idx].row;
+    }
+    double *buf = NULL;
+    if (kc->used_rows < kc->max_rows) {
+        buf = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                             kc->n_samples * sizeof(double));
+        if (!buf) {
+            return NULL;
+        }
+        kc->used_rows++;
+    } else {
+        /* Evict LRU tail */
+        int victim = kc->lru_tail;
+        buf = kc->nodes[victim].row;
+        kc->nodes[victim].row = NULL;
+        int prev = kc->nodes[victim].prev;
+        if (prev >= 0) {
+            kc->nodes[prev].next = -1;
+        } else {
+            kc->lru_head = -1;
+        }
+        kc->lru_tail = prev;
+        kc->nodes[victim].prev = -1;
+        kc->nodes[victim].next = -1;
+    }
+
+    /* Compute row i via GEMV for dot products + kernel nonlinearity */
+    const double *xi = kc->X + i * kc->stride;
+    size_t n = kc->n_samples;
+    crater_dgemv(false, n, kc->d, 1.0, kc->X, kc->stride, xi, 0.0, buf);
+    if (kc->kt == CRATER_KERNEL_RBF) {
+        double ni = kc->x_norms[i];
+        double mg = -kc->gamma;
+        for (size_t j = 0u; j < n; ++j) {
+            double d2 = ni + kc->x_norms[j] - 2.0 * buf[j];
+            buf[j] = d2 > 0.0 ? exp(mg * d2) : 1.0;
+        }
+    } else if (kc->kt == CRATER_KERNEL_POLY) {
+        for (size_t j = 0u; j < n; ++j) {
+            buf[j] = pow(kc->gamma * buf[j] + kc->coef0, (double)kc->degree);
+        }
+    } else if (kc->kt == CRATER_KERNEL_SIGMOID) {
+        for (size_t j = 0u; j < n; ++j) {
+            buf[j] = tanh(kc->gamma * buf[j] + kc->coef0);
+        }
+    }
+
+    kc->nodes[idx].row = buf;
+    kc->nodes[idx].prev = -1;
+    kc->nodes[idx].next = kc->lru_head;
+    if (kc->lru_head >= 0) {
+        kc->nodes[kc->lru_head].prev = idx;
+    }
+    kc->lru_head = idx;
+    if (kc->lru_tail < 0) {
+        kc->lru_tail = idx;
+    }
+    return buf;
+}
+
+/* =========================================================================
+ * General LIBSVM SMO Solver with WSS3 (Second-Order Working Set Selection)
+ * Solves: min 0.5 * alpha^T Q alpha + p^T alpha
+ *         s.t. 0 <= alpha_t <= C,  y^T alpha = 0
+ * where Q_{st} = y_s * y_t * K(idx[s], idx[t]), y_t in {-1, +1}.
+ * Supports both SVC (l = n, idx[t] = t) and SVR (l = 2n, idx[t] = t % n).
+ * ========================================================================= */
+static CraterStatus smo_solve(KernelCache *kc, size_t l, const size_t *sample_idx,
+                              const double *y_sgn, const double *p_lin,
+                              double C, double tol, size_t max_iter,
+                              double *alpha_out, double *rho_out) {
+    double *alpha =
+        (double *)crater_aligned_calloc(CRATER_SIMD_ALIGN, l, sizeof(double));
+    double *G =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, l * sizeof(double));
+    double *QD =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, l * sizeof(double));
+    if (!alpha || !G || !QD) {
+        crater_aligned_free(alpha);
+        crater_aligned_free(G);
+        crater_aligned_free(QD);
+        return CRATER_ERR_OOM;
+    }
+
+    for (size_t t = 0u; t < l; ++t) {
+        G[t] = p_lin[t];
+        size_t si = sample_idx[t];
+        const double *xi = kc->X + si * kc->stride;
+        QD[t] = eval_kernel_pair(kc->kt, kc->gamma, kc->coef0, kc->degree, kc->d,
+                                 xi, kc->x_norms[si], xi, kc->x_norms[si]);
+    }
+
+    const double tau = 1e-12;
+    size_t max_it = max_iter > 0u ? max_iter : (l * 100u > 10000u ? l * 100u : 10000u);
+
+    for (size_t iter = 0u; iter < max_it; ++iter) {
+        /* Step 1: select i maximizing -y_t * G_t over I_up */
+        double Gmax = -DBL_MAX;
+        double Gmax2 = -DBL_MAX;
+        size_t i_best = l;
+        for (size_t t = 0u; t < l; ++t) {
+            if (y_sgn[t] > 0.0) {
+                if (alpha[t] < C) {
+                    double v = -G[t];
+                    if (v >= Gmax) {
+                        Gmax = v;
+                        i_best = t;
+                    }
+                }
+            } else {
+                if (alpha[t] > 0.0) {
+                    double v = G[t];
+                    if (v >= Gmax) {
+                        Gmax = v;
+                        i_best = t;
+                    }
+                }
+            }
+        }
+        if (i_best == l) {
+            break;
+        }
+
+        const double *Ki = kcache_get_row(kc, sample_idx[i_best]);
+        if (!Ki) {
+            crater_aligned_free(alpha);
+            crater_aligned_free(G);
+            crater_aligned_free(QD);
+            return CRATER_ERR_OOM;
+        }
+
+        /* Step 2: select j minimizing -b^2/a over I_low (WSS3) */
+        double obj_diff_min = DBL_MAX;
+        size_t j_best = l;
+        double qd_i = QD[i_best];
+        for (size_t t = 0u; t < l; ++t) {
+            if (y_sgn[t] > 0.0) {
+                if (alpha[t] > 0.0) {
+                    double grad_diff = Gmax + G[t];
+                    if (G[t] >= Gmax2) {
+                        Gmax2 = G[t];
+                    }
+                    if (grad_diff > 0.0) {
+                        double quad_coef = qd_i + QD[t] - 2.0 * Ki[sample_idx[t]];
+                        if (quad_coef <= 0.0) {
+                            quad_coef = tau;
+                        }
+                        double obj_diff = -(grad_diff * grad_diff) / quad_coef;
+                        if (obj_diff <= obj_diff_min) {
+                            obj_diff_min = obj_diff;
+                            j_best = t;
+                        }
+                    }
+                }
+            } else {
+                if (alpha[t] < C) {
+                    double grad_diff = Gmax - G[t];
+                    if (-G[t] >= Gmax2) {
+                        Gmax2 = -G[t];
+                    }
+                    if (grad_diff > 0.0) {
+                        double quad_coef = qd_i + QD[t] - 2.0 * Ki[sample_idx[t]];
+                        if (quad_coef <= 0.0) {
+                            quad_coef = tau;
+                        }
+                        double obj_diff = -(grad_diff * grad_diff) / quad_coef;
+                        if (obj_diff <= obj_diff_min) {
+                            obj_diff_min = obj_diff;
+                            j_best = t;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (Gmax + Gmax2 < tol || j_best == l) {
+            break;
+        }
+
+        /* Fetch row j (re-fetch i if cache evicted it — max_rows >= 4 prevents eviction) */
+        const double *Kj = kcache_get_row(kc, sample_idx[j_best]);
+        Ki = kcache_get_row(kc, sample_idx[i_best]);
+        if (!Ki || !Kj) {
+            crater_aligned_free(alpha);
+            crater_aligned_free(G);
+            crater_aligned_free(QD);
+            return CRATER_ERR_OOM;
+        }
+
+        double old_ai = alpha[i_best];
+        double old_aj = alpha[j_best];
+        double yi = y_sgn[i_best];
+        double yj = y_sgn[j_best];
+        double quad_coef = QD[i_best] + QD[j_best] - 2.0 * Ki[sample_idx[j_best]];
+        if (quad_coef <= 0.0) {
+            quad_coef = tau;
+        }
+
+        if (yi != yj) {
+            double delta = (-G[i_best] - G[j_best]) / quad_coef;
+            double diff = old_ai - old_aj;
+            double new_ai = old_ai + delta;
+            double new_aj = old_aj + delta;
+            if (diff > 0.0) {
+                if (new_aj < 0.0) {
+                    new_aj = 0.0;
+                    new_ai = diff;
+                }
+            } else {
+                if (new_ai < 0.0) {
+                    new_ai = 0.0;
+                    new_aj = -diff;
+                }
+            }
+            if (diff > 0.0) {
+                if (new_ai > C) {
+                    new_ai = C;
+                    new_aj = C - diff;
+                }
+            } else {
+                if (new_aj > C) {
+                    new_aj = C;
+                    new_ai = C + diff;
+                }
+            }
+            alpha[i_best] = new_ai;
+            alpha[j_best] = new_aj;
+        } else {
+            double delta = (G[i_best] - G[j_best]) / quad_coef;
+            double sum = old_ai + old_aj;
+            double new_ai = old_ai - delta;
+            double new_aj = old_aj + delta;
+            if (sum > C) {
+                if (new_ai > C) {
+                    new_ai = C;
+                    new_aj = sum - C;
+                }
+            } else {
+                if (new_aj < 0.0) {
+                    new_aj = 0.0;
+                    new_ai = sum;
+                }
+            }
+            if (sum > C) {
+                if (new_aj > C) {
+                    new_aj = C;
+                    new_ai = sum - C;
+                }
+            } else {
+                if (new_ai < 0.0) {
+                    new_ai = 0.0;
+                    new_aj = sum;
+                }
+            }
+            alpha[i_best] = new_ai;
+            alpha[j_best] = new_aj;
+        }
+
+        double d_ai = (alpha[i_best] - old_ai) * yi;
+        double d_aj = (alpha[j_best] - old_aj) * yj;
+        if (sample_idx[l - 1u] == l - 1u) {
+            /* Direct SVC case: AVX2/FMA vectorized gradient update */
+            size_t t = 0u;
+#if CRATER_SVM_AVX2
+            __m256d vdi = _mm256_set1_pd(d_ai);
+            __m256d vdj = _mm256_set1_pd(d_aj);
+            for (; t + 8u <= l; t += 8u) {
+                __m256d s0 = _mm256_fmadd_pd(
+                    vdi, _mm256_loadu_pd(Ki + t),
+                    _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t)));
+                __m256d s1 = _mm256_fmadd_pd(
+                    vdi, _mm256_loadu_pd(Ki + t + 4u),
+                    _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t + 4u)));
+                _mm256_storeu_pd(
+                    G + t, _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t), s0,
+                                           _mm256_loadu_pd(G + t)));
+                _mm256_storeu_pd(
+                    G + t + 4u,
+                    _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t + 4u), s1,
+                                    _mm256_loadu_pd(G + t + 4u)));
+            }
+            for (; t + 4u <= l; t += 4u) {
+                __m256d s0 = _mm256_fmadd_pd(
+                    vdi, _mm256_loadu_pd(Ki + t),
+                    _mm256_mul_pd(vdj, _mm256_loadu_pd(Kj + t)));
+                _mm256_storeu_pd(
+                    G + t, _mm256_fmadd_pd(_mm256_loadu_pd(y_sgn + t), s0,
+                                           _mm256_loadu_pd(G + t)));
+            }
+#endif
+            for (; t < l; ++t) {
+                G[t] += y_sgn[t] * (d_ai * Ki[t] + d_aj * Kj[t]);
+            }
+        } else {
+            for (size_t t = 0u; t < l; ++t) {
+                size_t st = sample_idx[t];
+                G[t] += y_sgn[t] * (d_ai * Ki[st] + d_aj * Kj[st]);
+            }
+        }
+    }
+
+    /* Compute rho (exact LIBSVM calculate_rho) */
+    size_t nr_free = 0u;
+    double sum_free = 0.0;
+    double ub = DBL_MAX, lb = -DBL_MAX;
+    for (size_t t = 0u; t < l; ++t) {
+        double yG = y_sgn[t] * G[t];
+        if (alpha[t] >= C) {
+            if (y_sgn[t] < 0.0) {
+                if (yG < ub) {
+                    ub = yG;
+                }
+            } else {
+                if (yG > lb) {
+                    lb = yG;
+                }
+            }
+        } else if (alpha[t] <= 0.0) {
+            if (y_sgn[t] > 0.0) {
+                if (yG < ub) {
+                    ub = yG;
+                }
+            } else {
+                if (yG > lb) {
+                    lb = yG;
+                }
+            }
+        } else {
+            nr_free++;
+            sum_free += yG;
+        }
+    }
+    *rho_out = nr_free > 0u ? (sum_free / (double)nr_free) : (0.5 * (ub + lb));
+
+    memcpy(alpha_out, alpha, l * sizeof(double));
+    crater_aligned_free(alpha);
+    crater_aligned_free(G);
+    crater_aligned_free(QD);
+    return CRATER_OK;
+}
+
+/* Batch kernel evaluation between X_eval (n_eval x d) and SV (n_sv x d), weighted by dual_coef */
+static CraterStatus svm_eval_scores(const CraterMatrixView *X,
+                                    const double *sv, const double *dual_coef,
+                                    size_t n_sv, double intercept,
+                                    CraterKernelType kt, double gamma,
+                                    double coef0, int degree,
+                                    double *scores_out) {
+    size_t n = X->n_rows, d = X->n_cols;
+    if (n_sv == 0u) {
+        for (size_t i = 0u; i < n; ++i) {
+            scores_out[i] = intercept;
+        }
+        return CRATER_OK;
+    }
+
+    /* Process in blocks of 256 rows to bound scratch memory while leveraging GEMM */
+    const size_t BLK = 256u;
+    double *Kbuf = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                  BLK * n_sv * sizeof(double));
+    double *sv_norms =
+        (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN, n_sv * sizeof(double));
+    if (!Kbuf || !sv_norms) {
+        crater_aligned_free(Kbuf);
+        crater_aligned_free(sv_norms);
+        return CRATER_ERR_OOM;
+    }
+    if (kt == CRATER_KERNEL_RBF) {
+        for (size_t j = 0u; j < n_sv; ++j) {
+            sv_norms[j] = crater_dnrm2_sq(d, sv + j * d);
+        }
+    }
+
+    for (size_t r0 = 0u; r0 < n; r0 += BLK) {
+        size_t nb = (r0 + BLK <= n) ? BLK : (n - r0);
+        const double *Xb = X->data + r0 * X->stride;
+        crater_dgemm(false, true, nb, n_sv, d, 1.0, Xb, X->stride, sv, d, 0.0,
+                     Kbuf, n_sv);
+        if (kt == CRATER_KERNEL_RBF) {
+            double mg = -gamma;
+            for (size_t i = 0u; i < nb; ++i) {
+                double xn = crater_dnrm2_sq(d, Xb + i * X->stride);
+                double *krow = Kbuf + i * n_sv;
+                for (size_t j = 0u; j < n_sv; ++j) {
+                    double d2 = xn + sv_norms[j] - 2.0 * krow[j];
+                    krow[j] = d2 > 0.0 ? exp(mg * d2) : 1.0;
+                }
+            }
+        } else if (kt == CRATER_KERNEL_POLY) {
+            for (size_t idx = 0u; idx < nb * n_sv; ++idx) {
+                Kbuf[idx] = pow(gamma * Kbuf[idx] + coef0, (double)degree);
+            }
+        } else if (kt == CRATER_KERNEL_SIGMOID) {
+            for (size_t idx = 0u; idx < nb * n_sv; ++idx) {
+                Kbuf[idx] = tanh(gamma * Kbuf[idx] + coef0);
+            }
+        }
+        crater_dgemv(false, nb, n_sv, 1.0, Kbuf, n_sv, dual_coef, 0.0,
+                     scores_out + r0);
+        for (size_t i = 0u; i < nb; ++i) {
+            scores_out[r0 + i] += intercept;
+        }
+    }
+
+    crater_aligned_free(Kbuf);
+    crater_aligned_free(sv_norms);
+    return CRATER_OK;
+}
+
+/* =========================================================================
+ * Kernel SVC (Binary & One-vs-One Multiclass)
+ * ========================================================================= */
+void crater_svc_init(CraterSVC *m, double C, CraterKernelType kernel,
+                     double gamma, double coef0, int degree, double tol,
+                     size_t max_iter) {
+    memset(m, 0, sizeof(*m));
+    m->C = C > 0.0 ? C : 1.0;
+    m->kernel = kernel;
+    m->gamma = gamma;
+    m->coef0 = coef0;
+    m->degree = degree > 0 ? degree : 3;
+    m->tol = tol > 0.0 ? tol : 1e-3;
+    m->max_iter = max_iter;
+    m->cache_mb = 64u;
+}
+
+void crater_svc_destroy(CraterSVC *m) {
+    if (!m) {
+        return;
+    }
+    if (m->models) {
+        for (size_t i = 0u; i < m->n_models; ++i) {
+            crater_aligned_free(m->models[i].sv);
+            crater_aligned_free(m->models[i].dual_coef);
+        }
+        free(m->models);
+    }
+    crater_aligned_free(m->classes);
+    memset(m, 0, sizeof(*m));
+}
+
+static CraterStatus fit_binary_svc_subproblem(
+    const CraterMatrixView *X_sub, const double *y_pm1, double C,
+    CraterKernelType kt, double gamma, double coef0, int degree, double tol,
+    size_t max_iter, size_t cache_mb, CraterBinarySvmModel *out_model) {
+    size_t n = X_sub->n_rows, d = X_sub->n_cols;
+    KernelCache kc;
+    CraterStatus st = kcache_init(&kc, X_sub->data, n, d, X_sub->stride, kt,
+                                  gamma, coef0, degree, cache_mb);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    size_t *sidx = (size_t *)calloc(n, sizeof(size_t));
+    double *p_lin = (double *)calloc(n, sizeof(double));
+    double *alpha = (double *)calloc(n, sizeof(double));
+    if (!sidx || !p_lin || !alpha) {
+        free(sidx);
+        free(p_lin);
+        free(alpha);
+        kcache_destroy(&kc);
+        return CRATER_ERR_OOM;
+    }
+    for (size_t i = 0u; i < n; ++i) {
+        sidx[i] = i;
+        p_lin[i] = -1.0;
+    }
+    double rho = 0.0;
+    st = smo_solve(&kc, n, sidx, y_pm1, p_lin, C, tol, max_iter, alpha, &rho);
+    if (st == CRATER_OK) {
+        size_t n_sv = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            if (alpha[i] > 1e-12) {
+                n_sv++;
+            }
+        }
+        out_model->n_sv = n_sv;
+        out_model->intercept = -rho;
+        if (n_sv > 0u) {
+            out_model->sv = (double *)crater_aligned_alloc(
+                CRATER_SIMD_ALIGN, n_sv * d * sizeof(double));
+            out_model->dual_coef = (double *)crater_aligned_alloc(
+                CRATER_SIMD_ALIGN, n_sv * sizeof(double));
+            if (!out_model->sv || !out_model->dual_coef) {
+                crater_aligned_free(out_model->sv);
+                crater_aligned_free(out_model->dual_coef);
+                out_model->sv = NULL;
+                out_model->dual_coef = NULL;
+                st = CRATER_ERR_OOM;
+            } else {
+                size_t k = 0u;
+                for (size_t i = 0u; i < n; ++i) {
+                    if (alpha[i] > 1e-12) {
+                        memcpy(out_model->sv + k * d,
+                               X_sub->data + i * X_sub->stride,
+                               d * sizeof(double));
+                        out_model->dual_coef[k] = y_pm1[i] * alpha[i];
+                        k++;
+                    }
+                }
+            }
+        }
+    }
+    free(sidx);
+    free(p_lin);
+    free(alpha);
+    kcache_destroy(&kc);
+    return st;
+}
+
+CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
+                            const int64_t *y) {
+    if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u ||
+        !(m->C > 0.0)) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    double C = m->C, gamma = m->gamma, coef0 = m->coef0, tol = m->tol;
+    CraterKernelType kt = m->kernel;
+    int degree = m->degree;
+    size_t max_iter = m->max_iter, cache_mb = m->cache_mb;
+    crater_svc_destroy(m);
+    m->C = C;
+    m->kernel = kt;
+    m->gamma = gamma;
+    m->coef0 = coef0;
+    m->degree = degree;
+    m->tol = tol;
+    m->max_iter = max_iter;
+    m->cache_mb = cache_mb > 0u ? cache_mb : 64u;
+    m->gamma_eff = gamma > 0.0 ? gamma : compute_gamma_scale(X);
+
+    CraterLabelEncoder le;
+    crater_label_encoder_init(&le);
+    CraterStatus st = crater_label_encoder_fit(&le, y, X->n_rows);
+    if (st != CRATER_OK || le.n_classes < 2u) {
+        crater_label_encoder_destroy(&le);
+        return st != CRATER_OK ? st : CRATER_ERR_INVALID_ARG;
+    }
+    size_t n = X->n_rows, d = X->n_cols, k = le.n_classes;
+    size_t n_models = (k * (k - 1u)) / 2u;
+    m->n_features = d;
+    m->n_classes = k;
+    m->n_models = n_models;
+    m->classes = (int64_t *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                 k * sizeof(int64_t));
+    m->models = (CraterBinarySvmModel *)calloc(n_models,
+                                               sizeof(CraterBinarySvmModel));
+    if (!m->classes || !m->models) {
+        crater_label_encoder_destroy(&le);
+        crater_svc_destroy(m);
+        return CRATER_ERR_OOM;
+    }
+    memcpy(m->classes, le.classes, k * sizeof(int64_t));
+    crater_label_encoder_destroy(&le);
+
+    if (k == 2u) {
+        double *y_pm1 = (double *)malloc(n * sizeof(double));
+        if (!y_pm1) {
+            crater_svc_destroy(m);
+            return CRATER_ERR_OOM;
+        }
+        /* Match sklearn convention: classes[1] -> +1, classes[0] -> -1 */
+        for (size_t i = 0u; i < n; ++i) {
+            y_pm1[i] = (y[i] == m->classes[1]) ? 1.0 : -1.0;
+        }
+        st = fit_binary_svc_subproblem(X, y_pm1, C, kt, m->gamma_eff, coef0,
+                                       degree, tol, max_iter, m->cache_mb,
+                                       &m->models[0]);
+        free(y_pm1);
+    } else {
+        /* One-vs-One pairs (a < b): class a -> +1, class b -> -1 */
+        size_t m_idx = 0u;
+        for (size_t a = 0u; a < k && st == CRATER_OK; ++a) {
+            for (size_t b = a + 1u; b < k && st == CRATER_OK; ++b) {
+                size_t cnt = 0u;
+                for (size_t i = 0u; i < n; ++i) {
+                    if (y[i] == m->classes[a] || y[i] == m->classes[b]) {
+                        cnt++;
+                    }
+                }
+                CraterMatrix X_sub;
+                st = crater_matrix_init(&X_sub, cnt, d);
+                double *y_pm1 = (double *)malloc(cnt * sizeof(double));
+                if (st != CRATER_OK || !y_pm1) {
+                    free(y_pm1);
+                    crater_matrix_destroy(&X_sub);
+                    st = CRATER_ERR_OOM;
+                    break;
+                }
+                size_t pos = 0u;
+                for (size_t i = 0u; i < n; ++i) {
+                    if (y[i] == m->classes[a] || y[i] == m->classes[b]) {
+                        memcpy(X_sub.data + pos * d, X->data + i * X->stride,
+                               d * sizeof(double));
+                        y_pm1[pos] = (y[i] == m->classes[a]) ? 1.0 : -1.0;
+                        pos++;
+                    }
+                }
+                CraterMatrixView Xsv = crater_matrix_as_view(&X_sub);
+                st = fit_binary_svc_subproblem(
+                    &Xsv, y_pm1, C, kt, m->gamma_eff, coef0, degree, tol,
+                    max_iter, m->cache_mb, &m->models[m_idx++]);
+                free(y_pm1);
+                crater_matrix_destroy(&X_sub);
+            }
+        }
+    }
+
+    if (st == CRATER_OK) {
+        m->fitted = true;
+    } else {
+        crater_svc_destroy(m);
+    }
+    return st;
+}
+
+CraterStatus crater_svc_decision_function(const CraterSVC *m,
+                                          const CraterMatrixView *X,
+                                          double *scores_out) {
+    if (!m || !X || !X->data || !scores_out) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    if (!m->fitted) {
+        return CRATER_ERR_NOT_FITTED;
+    }
+    if (X->n_cols != m->n_features) {
+        return CRATER_ERR_SHAPE;
+    }
+    if (m->n_classes == 2u) {
+        return svm_eval_scores(X, m->models[0].sv, m->models[0].dual_coef,
+                               m->models[0].n_sv, m->models[0].intercept,
+                               m->kernel, m->gamma_eff, m->coef0, m->degree,
+                               scores_out);
+    }
+    /* OvO raw pair scores: n x n_models */
+    size_t n = X->n_rows;
+    double *tmp = (double *)malloc(n * sizeof(double));
+    if (!tmp) {
+        return CRATER_ERR_OOM;
+    }
+    for (size_t mi = 0u; mi < m->n_models; ++mi) {
+        CraterStatus st = svm_eval_scores(
+            X, m->models[mi].sv, m->models[mi].dual_coef, m->models[mi].n_sv,
+            m->models[mi].intercept, m->kernel, m->gamma_eff, m->coef0,
+            m->degree, tmp);
+        if (st != CRATER_OK) {
+            free(tmp);
+            return st;
+        }
+        for (size_t i = 0u; i < n; ++i) {
+            scores_out[i * m->n_models + mi] = tmp[i];
+        }
+    }
+    free(tmp);
+    return CRATER_OK;
+}
+
+CraterStatus crater_svc_predict(const CraterSVC *m, const CraterMatrixView *X,
+                                int64_t *y_out) {
+    if (!m || !X || !y_out) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    if (!m->fitted) {
+        return CRATER_ERR_NOT_FITTED;
+    }
+    size_t n = X->n_rows, k = m->n_classes;
+    double *scores = (double *)malloc(n * m->n_models * sizeof(double));
+    if (!scores) {
+        return CRATER_ERR_OOM;
+    }
+    CraterStatus st = crater_svc_decision_function(m, X, scores);
+    if (st == CRATER_OK) {
+        if (k == 2u) {
+            for (size_t i = 0u; i < n; ++i) {
+                y_out[i] = scores[i] >= 0.0 ? m->classes[1] : m->classes[0];
+            }
+        } else {
+            size_t *votes = (size_t *)malloc(k * sizeof(size_t));
+            if (!votes) {
+                free(scores);
+                return CRATER_ERR_OOM;
+            }
+            for (size_t i = 0u; i < n; ++i) {
+                memset(votes, 0, k * sizeof(size_t));
+                size_t mi = 0u;
+                for (size_t a = 0u; a < k; ++a) {
+                    for (size_t b = a + 1u; b < k; ++b) {
+                        if (scores[i * m->n_models + mi] > 0.0) {
+                            votes[a]++;
+                        } else {
+                            votes[b]++;
+                        }
+                        mi++;
+                    }
+                }
+                size_t best = 0u;
+                for (size_t c = 1u; c < k; ++c) {
+                    if (votes[c] > votes[best]) {
+                        best = c;
+                    }
+                }
+                y_out[i] = m->classes[best];
+            }
+            free(votes);
+        }
+    }
+    free(scores);
+    return st;
+}
+
+CraterStatus crater_svc_save(const CraterSVC *m, CraterWriter *w) {
+    if (!m || !w || !m->fitted) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    crater_writer_begin_model(w, CRATER_MODEL_SVC);
+    crater_write_f64(w, m->C);
+    crater_write_u32(w, (uint32_t)m->kernel);
+    crater_write_f64(w, m->gamma);
+    crater_write_f64(w, m->gamma_eff);
+    crater_write_f64(w, m->coef0);
+    crater_write_i32(w, (int32_t)m->degree);
+    crater_write_u64(w, (uint64_t)m->n_features);
+    crater_write_i64_array(w, m->classes, m->n_classes);
+    crater_write_u64(w, (uint64_t)m->n_models);
+    for (size_t i = 0u; i < m->n_models; ++i) {
+        crater_write_f64(w, m->models[i].intercept);
+        crater_write_f64_array(w, m->models[i].dual_coef, m->models[i].n_sv);
+        crater_write_f64_array(w, m->models[i].sv,
+                               m->models[i].n_sv * m->n_features);
+    }
+    return crater_writer_finish_model(w);
+}
+
+CraterStatus crater_svc_load(CraterSVC *m, CraterReader *r) {
+    if (!m || !r) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    CraterStatus st = crater_reader_verify_model(r, CRATER_MODEL_SVC, NULL);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    crater_svc_destroy(m);
+    m->C = crater_read_f64(r);
+    m->kernel = (CraterKernelType)crater_read_u32(r);
+    m->gamma = crater_read_f64(r);
+    m->gamma_eff = crater_read_f64(r);
+    m->coef0 = crater_read_f64(r);
+    m->degree = (int)crater_read_i32(r);
+    m->n_features = (size_t)crater_read_u64(r);
+    m->tol = 1e-3;
+    m->cache_mb = 64u;
+    st = crater_read_i64_array_alloc(r, &m->classes, &m->n_classes);
+    if (st != CRATER_OK) {
+        crater_svc_destroy(m);
+        return st;
+    }
+    m->n_models = (size_t)crater_read_u64(r);
+    m->models = (CraterBinarySvmModel *)calloc(m->n_models,
+                                               sizeof(CraterBinarySvmModel));
+    if (!m->models) {
+        crater_svc_destroy(m);
+        return CRATER_ERR_OOM;
+    }
+    for (size_t i = 0u; i < m->n_models; ++i) {
+        m->models[i].intercept = crater_read_f64(r);
+        size_t n_dc = 0u, n_sv_vals = 0u;
+        st = crater_read_f64_array_alloc(r, &m->models[i].dual_coef, &n_dc);
+        if (st == CRATER_OK) {
+            st = crater_read_f64_array_alloc(r, &m->models[i].sv, &n_sv_vals);
+        }
+        if (st != CRATER_OK || n_sv_vals != n_dc * m->n_features) {
+            crater_svc_destroy(m);
+            return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
+        }
+        m->models[i].n_sv = n_dc;
+    }
+    m->fitted = true;
+    return CRATER_OK;
+}
+
+/* =========================================================================
+ * Kernel SVR (Epsilon-SVR via 2n-variable SMO)
+ * ========================================================================= */
+void crater_svr_init(CraterSVR *m, double C, double epsilon,
+                     CraterKernelType kernel, double gamma, double coef0,
+                     int degree, double tol, size_t max_iter) {
+    memset(m, 0, sizeof(*m));
+    m->C = C > 0.0 ? C : 1.0;
+    m->epsilon = epsilon >= 0.0 ? epsilon : 0.1;
+    m->kernel = kernel;
+    m->gamma = gamma;
+    m->coef0 = coef0;
+    m->degree = degree > 0 ? degree : 3;
+    m->tol = tol > 0.0 ? tol : 1e-3;
+    m->max_iter = max_iter;
+    m->cache_mb = 64u;
+}
+
+void crater_svr_destroy(CraterSVR *m) {
+    if (!m) {
+        return;
+    }
+    crater_aligned_free(m->sv);
+    crater_aligned_free(m->dual_coef);
+    memset(m, 0, sizeof(*m));
+}
+
+CraterStatus crater_svr_fit(CraterSVR *m, const CraterMatrixView *X,
+                            const double *y) {
+    if (!m || !X || !X->data || !y || X->n_rows == 0u || X->n_cols == 0u ||
+        !(m->C > 0.0) || m->epsilon < 0.0) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    double C = m->C, eps = m->epsilon, gamma = m->gamma, coef0 = m->coef0,
+           tol = m->tol;
+    CraterKernelType kt = m->kernel;
+    int degree = m->degree;
+    size_t max_iter = m->max_iter, cache_mb = m->cache_mb;
+    crater_svr_destroy(m);
+    m->C = C;
+    m->epsilon = eps;
+    m->kernel = kt;
+    m->gamma = gamma;
+    m->coef0 = coef0;
+    m->degree = degree;
+    m->tol = tol;
+    m->max_iter = max_iter;
+    m->cache_mb = cache_mb > 0u ? cache_mb : 64u;
+    m->gamma_eff = gamma > 0.0 ? gamma : compute_gamma_scale(X);
+    m->n_features = X->n_cols;
+
+    size_t n = X->n_rows, d = X->n_cols, l = 2u * n;
+    KernelCache kc;
+    CraterStatus st = kcache_init(&kc, X->data, n, d, X->stride, kt,
+                                  m->gamma_eff, coef0, degree, m->cache_mb);
+    if (st != CRATER_OK) {
+        return st;
+    }
+
+    size_t *sidx = (size_t *)calloc(l, sizeof(size_t));
+    double *y_sgn = (double *)calloc(l, sizeof(double));
+    double *p_lin = (double *)calloc(l, sizeof(double));
+    double *alpha = (double *)calloc(l, sizeof(double));
+    if (!sidx || !y_sgn || !p_lin || !alpha) {
+        free(sidx);
+        free(y_sgn);
+        free(p_lin);
+        free(alpha);
+        kcache_destroy(&kc);
+        return CRATER_ERR_OOM;
+    }
+
+    for (size_t i = 0u; i < n; ++i) {
+        sidx[i] = i;
+        y_sgn[i] = 1.0;
+        p_lin[i] = eps - y[i];
+
+        sidx[i + n] = i;
+        y_sgn[i + n] = -1.0;
+        p_lin[i + n] = eps + y[i];
+    }
+
+    double rho = 0.0;
+    st = smo_solve(&kc, l, sidx, y_sgn, p_lin, C, tol, max_iter, alpha, &rho);
+    if (st == CRATER_OK) {
+        size_t n_sv = 0u;
+        for (size_t i = 0u; i < n; ++i) {
+            if (fabs(alpha[i] - alpha[i + n]) > 1e-12) {
+                n_sv++;
+            }
+        }
+        m->n_sv = n_sv;
+        m->intercept = -rho;
+        if (n_sv > 0u) {
+            m->sv = (double *)crater_aligned_alloc(CRATER_SIMD_ALIGN,
+                                                   n_sv * d * sizeof(double));
+            m->dual_coef = (double *)crater_aligned_alloc(
+                CRATER_SIMD_ALIGN, n_sv * sizeof(double));
+            if (!m->sv || !m->dual_coef) {
+                crater_svr_destroy(m);
+                st = CRATER_ERR_OOM;
+            } else {
+                size_t k = 0u;
+                for (size_t i = 0u; i < n; ++i) {
+                    double dc = alpha[i] - alpha[i + n];
+                    if (fabs(dc) > 1e-12) {
+                        memcpy(m->sv + k * d, X->data + i * X->stride,
+                               d * sizeof(double));
+                        m->dual_coef[k] = dc;
+                        k++;
+                    }
+                }
+            }
+        }
+        if (st == CRATER_OK) {
+            m->fitted = true;
+        }
+    }
+
+    free(sidx);
+    free(y_sgn);
+    free(p_lin);
+    free(alpha);
+    kcache_destroy(&kc);
+    return st;
+}
+
+CraterStatus crater_svr_predict(const CraterSVR *m, const CraterMatrixView *X,
+                                double *y_out) {
+    if (!m || !X || !X->data || !y_out) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    if (!m->fitted) {
+        return CRATER_ERR_NOT_FITTED;
+    }
+    if (X->n_cols != m->n_features) {
+        return CRATER_ERR_SHAPE;
+    }
+    return svm_eval_scores(X, m->sv, m->dual_coef, m->n_sv, m->intercept,
+                           m->kernel, m->gamma_eff, m->coef0, m->degree, y_out);
+}
+
+CraterStatus crater_svr_save(const CraterSVR *m, CraterWriter *w) {
+    if (!m || !w || !m->fitted) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    crater_writer_begin_model(w, CRATER_MODEL_SVR);
+    crater_write_f64(w, m->C);
+    crater_write_f64(w, m->epsilon);
+    crater_write_u32(w, (uint32_t)m->kernel);
+    crater_write_f64(w, m->gamma);
+    crater_write_f64(w, m->gamma_eff);
+    crater_write_f64(w, m->coef0);
+    crater_write_i32(w, (int32_t)m->degree);
+    crater_write_u64(w, (uint64_t)m->n_features);
+    crater_write_f64(w, m->intercept);
+    crater_write_f64_array(w, m->dual_coef, m->n_sv);
+    crater_write_f64_array(w, m->sv, m->n_sv * m->n_features);
+    return crater_writer_finish_model(w);
+}
+
+CraterStatus crater_svr_load(CraterSVR *m, CraterReader *r) {
+    if (!m || !r) {
+        return CRATER_ERR_INVALID_ARG;
+    }
+    CraterStatus st = crater_reader_verify_model(r, CRATER_MODEL_SVR, NULL);
+    if (st != CRATER_OK) {
+        return st;
+    }
+    crater_svr_destroy(m);
+    m->C = crater_read_f64(r);
+    m->epsilon = crater_read_f64(r);
+    m->kernel = (CraterKernelType)crater_read_u32(r);
+    m->gamma = crater_read_f64(r);
+    m->gamma_eff = crater_read_f64(r);
+    m->coef0 = crater_read_f64(r);
+    m->degree = (int)crater_read_i32(r);
+    m->n_features = (size_t)crater_read_u64(r);
+    m->intercept = crater_read_f64(r);
+    m->tol = 1e-3;
+    m->cache_mb = 64u;
+    size_t n_dc = 0u, n_sv_vals = 0u;
+    st = crater_read_f64_array_alloc(r, &m->dual_coef, &n_dc);
+    if (st == CRATER_OK) {
+        st = crater_read_f64_array_alloc(r, &m->sv, &n_sv_vals);
+    }
+    if (st != CRATER_OK || n_sv_vals != n_dc * m->n_features) {
+        crater_svr_destroy(m);
+        return st != CRATER_OK ? st : CRATER_ERR_FORMAT;
+    }
+    m->n_sv = n_dc;
+    m->fitted = true;
+    return CRATER_OK;
+}

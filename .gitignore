@@ -1,0 +1,14 @@
+build/
+.venv/
+__pycache__/
+*.pyc
+*.o
+*.a
+*.so
+*.bin
+*.crtr
+.DS_Store
+.vscode/
+.idea/
+benches/data/
+tests/parity/data/
