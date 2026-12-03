@@ -76,29 +76,29 @@ typedef struct CraterHistGBDTClassifier {
     CraterHistTree *trees;
 } CraterHistGBDTClassifier;
 
-CraterHistGBDTParams crater_hist_gbdt_default_params(void);
+CRATER_API CraterHistGBDTParams crater_hist_gbdt_default_params(void);
 
-void crater_hist_gbdt_clf_init(CraterHistGBDTClassifier *m,
+CRATER_API void crater_hist_gbdt_clf_init(CraterHistGBDTClassifier *m,
                                CraterHistGBDTParams params);
-void crater_hist_gbdt_clf_destroy(CraterHistGBDTClassifier *m);
-CraterStatus crater_hist_gbdt_clf_fit(CraterHistGBDTClassifier *m,
+CRATER_API void crater_hist_gbdt_clf_destroy(CraterHistGBDTClassifier *m);
+CRATER_API CraterStatus crater_hist_gbdt_clf_fit(CraterHistGBDTClassifier *m,
                                       const CraterMatrixView *X,
                                       const int64_t *y,
                                       const double *sample_weight);
 /* Zero-copy columnar fit reading directly from CraterColumnarView (null bitmap -> NaN bin). */
-CraterStatus crater_hist_gbdt_clf_fit_columnar(CraterHistGBDTClassifier *m,
+CRATER_API CraterStatus crater_hist_gbdt_clf_fit_columnar(CraterHistGBDTClassifier *m,
                                                const CraterColumnarView *X,
                                                const int64_t *y,
                                                const double *sample_weight);
-CraterStatus crater_hist_gbdt_clf_predict_proba(
+CRATER_API CraterStatus crater_hist_gbdt_clf_predict_proba(
     const CraterHistGBDTClassifier *m, const CraterMatrixView *X,
     double *proba_out);
-CraterStatus crater_hist_gbdt_clf_predict(const CraterHistGBDTClassifier *m,
+CRATER_API CraterStatus crater_hist_gbdt_clf_predict(const CraterHistGBDTClassifier *m,
                                           const CraterMatrixView *X,
                                           int64_t *y_out);
-CraterStatus crater_hist_gbdt_clf_save(const CraterHistGBDTClassifier *m,
+CRATER_API CraterStatus crater_hist_gbdt_clf_save(const CraterHistGBDTClassifier *m,
                                        CraterWriter *w);
-CraterStatus crater_hist_gbdt_clf_load(CraterHistGBDTClassifier *m,
+CRATER_API CraterStatus crater_hist_gbdt_clf_load(CraterHistGBDTClassifier *m,
                                        CraterReader *r);
 
 /* =========================================================================
@@ -115,23 +115,23 @@ typedef struct CraterHistGBDTRegressor {
     CraterHistTree *trees;
 } CraterHistGBDTRegressor;
 
-void crater_hist_gbdt_reg_init(CraterHistGBDTRegressor *m,
+CRATER_API void crater_hist_gbdt_reg_init(CraterHistGBDTRegressor *m,
                                CraterHistGBDTParams params);
-void crater_hist_gbdt_reg_destroy(CraterHistGBDTRegressor *m);
-CraterStatus crater_hist_gbdt_reg_fit(CraterHistGBDTRegressor *m,
+CRATER_API void crater_hist_gbdt_reg_destroy(CraterHistGBDTRegressor *m);
+CRATER_API CraterStatus crater_hist_gbdt_reg_fit(CraterHistGBDTRegressor *m,
                                       const CraterMatrixView *X,
                                       const double *y,
                                       const double *sample_weight);
-CraterStatus crater_hist_gbdt_reg_fit_columnar(CraterHistGBDTRegressor *m,
+CRATER_API CraterStatus crater_hist_gbdt_reg_fit_columnar(CraterHistGBDTRegressor *m,
                                                const CraterColumnarView *X,
                                                const double *y,
                                                const double *sample_weight);
-CraterStatus crater_hist_gbdt_reg_predict(const CraterHistGBDTRegressor *m,
+CRATER_API CraterStatus crater_hist_gbdt_reg_predict(const CraterHistGBDTRegressor *m,
                                           const CraterMatrixView *X,
                                           double *y_out);
-CraterStatus crater_hist_gbdt_reg_save(const CraterHistGBDTRegressor *m,
+CRATER_API CraterStatus crater_hist_gbdt_reg_save(const CraterHistGBDTRegressor *m,
                                        CraterWriter *w);
-CraterStatus crater_hist_gbdt_reg_load(CraterHistGBDTRegressor *m,
+CRATER_API CraterStatus crater_hist_gbdt_reg_load(CraterHistGBDTRegressor *m,
                                        CraterReader *r);
 
 #ifdef __cplusplus

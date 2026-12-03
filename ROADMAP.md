@@ -126,5 +126,5 @@ A pure C11 classical machine learning library with dual math backend (zero-depen
 - [x] Run updated head-to-head benchmarks vs `scikit-learn`.
 
 ## Phase 14 (M6): Packaging, ABI Freeze & v1.0.0 Release
-- [ ] Add `CRATER_API` symbol visibility, `BUILD_SHARED_LIBS` (`SOVERSION 1`), CMake `install()` / `craterConfig.cmake` / `crater.pc`, and verify downstream `find_package(crater 1.0 REQUIRED)`.
-- [ ] Bump version to `1.0.0`, write `docs/FORMAT.md`, update `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and publish `v1.0.0` GitHub Release.
+- [x] Add `CRATER_API` symbol visibility, `BUILD_SHARED_LIBS` (`SOVERSION 1`), CMake `install()` / `craterConfig.cmake` / `crater.pc`, and verify downstream `find_package(crater 1.0 REQUIRED)`.
+- [x] Bump version to `1.0.0`, write `docs/FORMAT.md`, update `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and publish `v1.0.0` GitHub Release.

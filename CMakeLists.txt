@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
-project(crater VERSION 0.1.0 LANGUAGES C)
+project(crater VERSION 1.0.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+option(BUILD_SHARED_LIBS "Build crater as a shared library" OFF)
 option(CRATER_ENABLE_NATIVE_SIMD "Enable -march=native for AVX2/FMA acceleration" ON)
 option(CRATER_ENABLE_OPENBLAS "Use OpenBLAS (CBLAS) and LAPACKE as the math backend" OFF)
 option(CRATER_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -42,7 +43,22 @@ set(CRATER_SOURCES
     src/multioutput.c
 )
 
-add_library(crater STATIC ${CRATER_SOURCES})
+add_library(crater ${CRATER_SOURCES})
+add_library(crater::crater ALIAS crater)
+
+set_target_properties(crater PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+target_compile_definitions(crater PRIVATE CRATER_BUILDING_LIB=1)
+if(BUILD_SHARED_LIBS)
+    target_compile_definitions(crater PUBLIC CRATER_SHARED=1)
+    set(CRATER_PC_CFLAGS "-DCRATER_SHARED=1")
+else()
+    set(CRATER_PC_CFLAGS "")
+endif()
 
 target_include_directories(crater
     PUBLIC
@@ -151,3 +167,55 @@ if(CRATER_BUILD_EXAMPLES)
         target_compile_options(example_${ex} PRIVATE -Wall -Wextra -Werror)
     endforeach()
 endif()
+
+# =========================================================================
+# Install & Packaging (find_package(crater 1.0 REQUIRED) + pkg-config)
+# =========================================================================
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS crater
+    EXPORT craterTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(DIRECTORY include/crater
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+install(EXPORT craterTargets
+    FILE craterTargets.cmake
+    NAMESPACE crater::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/crater
+)
+
+configure_package_config_file(
+    cmake/craterConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/craterConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/crater
+)
+
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/craterConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/craterConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/craterConfigVersion.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/crater
+)
+
+configure_file(
+    cmake/crater.pc.in
+    ${CMAKE_CURRENT_BINARY_DIR}/crater.pc
+    @ONLY
+)
+
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/crater.pc
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+)

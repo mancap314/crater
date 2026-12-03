@@ -44,22 +44,22 @@ typedef struct CraterLinearSVC {
     double *intercept;
 } CraterLinearSVC;
 
-void crater_linear_svc_init(CraterLinearSVC *m, double C, CraterSvmLoss loss,
+CRATER_API void crater_linear_svc_init(CraterLinearSVC *m, double C, CraterSvmLoss loss,
                             bool fit_intercept, double tol, size_t max_iter,
                             uint64_t seed);
-void crater_linear_svc_set_balanced(CraterLinearSVC *m, bool balanced);
-void crater_linear_svc_destroy(CraterLinearSVC *m);
-CraterStatus crater_linear_svc_fit(CraterLinearSVC *m,
+CRATER_API void crater_linear_svc_set_balanced(CraterLinearSVC *m, bool balanced);
+CRATER_API void crater_linear_svc_destroy(CraterLinearSVC *m);
+CRATER_API CraterStatus crater_linear_svc_fit(CraterLinearSVC *m,
                                    const CraterMatrixView *X, const int64_t *y,
                                    const double *sample_weight);
-CraterStatus crater_linear_svc_decision_function(const CraterLinearSVC *m,
+CRATER_API CraterStatus crater_linear_svc_decision_function(const CraterLinearSVC *m,
                                                  const CraterMatrixView *X,
                                                  double *scores_out);
-CraterStatus crater_linear_svc_predict(const CraterLinearSVC *m,
+CRATER_API CraterStatus crater_linear_svc_predict(const CraterLinearSVC *m,
                                        const CraterMatrixView *X,
                                        int64_t *y_out);
-CraterStatus crater_linear_svc_save(const CraterLinearSVC *m, CraterWriter *w);
-CraterStatus crater_linear_svc_load(CraterLinearSVC *m, CraterReader *r);
+CRATER_API CraterStatus crater_linear_svc_save(const CraterLinearSVC *m, CraterWriter *w);
+CRATER_API CraterStatus crater_linear_svc_load(CraterLinearSVC *m, CraterReader *r);
 
 /* =========================================================================
  * LinearSVR (Dual Coordinate Descent)
@@ -78,18 +78,18 @@ typedef struct CraterLinearSVR {
     double intercept;
 } CraterLinearSVR;
 
-void crater_linear_svr_init(CraterLinearSVR *m, double C, double epsilon,
+CRATER_API void crater_linear_svr_init(CraterLinearSVR *m, double C, double epsilon,
                             CraterSvmLoss loss, bool fit_intercept, double tol,
                             size_t max_iter, uint64_t seed);
-void crater_linear_svr_destroy(CraterLinearSVR *m);
-CraterStatus crater_linear_svr_fit(CraterLinearSVR *m,
+CRATER_API void crater_linear_svr_destroy(CraterLinearSVR *m);
+CRATER_API CraterStatus crater_linear_svr_fit(CraterLinearSVR *m,
                                    const CraterMatrixView *X, const double *y,
                                    const double *sample_weight);
-CraterStatus crater_linear_svr_predict(const CraterLinearSVR *m,
+CRATER_API CraterStatus crater_linear_svr_predict(const CraterLinearSVR *m,
                                        const CraterMatrixView *X,
                                        double *y_out);
-CraterStatus crater_linear_svr_save(const CraterLinearSVR *m, CraterWriter *w);
-CraterStatus crater_linear_svr_load(CraterLinearSVR *m, CraterReader *r);
+CRATER_API CraterStatus crater_linear_svr_save(const CraterLinearSVR *m, CraterWriter *w);
+CRATER_API CraterStatus crater_linear_svr_load(CraterLinearSVR *m, CraterReader *r);
 
 /* =========================================================================
  * Kernel SVC (SMO + WSS3 + LRU Kernel Cache, Binary & OvO Multiclass)
@@ -124,24 +124,24 @@ typedef struct CraterSVC {
     double *platt_b; /* length n_models when probability == true */
 } CraterSVC;
 
-void crater_svc_init(CraterSVC *m, double C, CraterKernelType kernel,
+CRATER_API void crater_svc_init(CraterSVC *m, double C, CraterKernelType kernel,
                      double gamma, double coef0, int degree, double tol,
                      size_t max_iter);
-void crater_svc_set_probability(CraterSVC *m, bool enable);
-void crater_svc_set_balanced(CraterSVC *m, bool balanced);
-void crater_svc_destroy(CraterSVC *m);
-CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
+CRATER_API void crater_svc_set_probability(CraterSVC *m, bool enable);
+CRATER_API void crater_svc_set_balanced(CraterSVC *m, bool balanced);
+CRATER_API void crater_svc_destroy(CraterSVC *m);
+CRATER_API CraterStatus crater_svc_fit(CraterSVC *m, const CraterMatrixView *X,
                             const int64_t *y, const double *sample_weight);
-CraterStatus crater_svc_decision_function(const CraterSVC *m,
+CRATER_API CraterStatus crater_svc_decision_function(const CraterSVC *m,
                                           const CraterMatrixView *X,
                                           double *scores_out);
-CraterStatus crater_svc_predict_proba(const CraterSVC *m,
+CRATER_API CraterStatus crater_svc_predict_proba(const CraterSVC *m,
                                       const CraterMatrixView *X,
                                       double *proba_out);
-CraterStatus crater_svc_predict(const CraterSVC *m, const CraterMatrixView *X,
+CRATER_API CraterStatus crater_svc_predict(const CraterSVC *m, const CraterMatrixView *X,
                                 int64_t *y_out);
-CraterStatus crater_svc_save(const CraterSVC *m, CraterWriter *w);
-CraterStatus crater_svc_load(CraterSVC *m, CraterReader *r);
+CRATER_API CraterStatus crater_svc_save(const CraterSVC *m, CraterWriter *w);
+CRATER_API CraterStatus crater_svc_load(CraterSVC *m, CraterReader *r);
 
 /* =========================================================================
  * Kernel SVR (Epsilon-SVR via SMO + WSS3 + LRU Kernel Cache)
@@ -165,16 +165,16 @@ typedef struct CraterSVR {
     double intercept;
 } CraterSVR;
 
-void crater_svr_init(CraterSVR *m, double C, double epsilon,
+CRATER_API void crater_svr_init(CraterSVR *m, double C, double epsilon,
                      CraterKernelType kernel, double gamma, double coef0,
                      int degree, double tol, size_t max_iter);
-void crater_svr_destroy(CraterSVR *m);
-CraterStatus crater_svr_fit(CraterSVR *m, const CraterMatrixView *X,
+CRATER_API void crater_svr_destroy(CraterSVR *m);
+CRATER_API CraterStatus crater_svr_fit(CraterSVR *m, const CraterMatrixView *X,
                             const double *y, const double *sample_weight);
-CraterStatus crater_svr_predict(const CraterSVR *m, const CraterMatrixView *X,
+CRATER_API CraterStatus crater_svr_predict(const CraterSVR *m, const CraterMatrixView *X,
                                 double *y_out);
-CraterStatus crater_svr_save(const CraterSVR *m, CraterWriter *w);
-CraterStatus crater_svr_load(CraterSVR *m, CraterReader *r);
+CRATER_API CraterStatus crater_svr_save(const CraterSVR *m, CraterWriter *w);
+CRATER_API CraterStatus crater_svr_load(CraterSVR *m, CraterReader *r);
 
 #ifdef __cplusplus
 }

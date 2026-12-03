@@ -25,25 +25,25 @@ typedef struct CraterStandardScaler {
     double *var;
 } CraterStandardScaler;
 
-void crater_standard_scaler_init(CraterStandardScaler *s, bool with_mean,
+CRATER_API void crater_standard_scaler_init(CraterStandardScaler *s, bool with_mean,
                                  bool with_std);
-void crater_standard_scaler_destroy(CraterStandardScaler *s);
-CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
+CRATER_API void crater_standard_scaler_destroy(CraterStandardScaler *s);
+CRATER_API CraterStatus crater_standard_scaler_fit(CraterStandardScaler *s,
                                         const CraterMatrixView *X);
-CraterStatus crater_standard_scaler_fit_columnar(CraterStandardScaler *s,
+CRATER_API CraterStatus crater_standard_scaler_fit_columnar(CraterStandardScaler *s,
                                                  const CraterColumnarView *X);
-CraterStatus crater_standard_scaler_transform(const CraterStandardScaler *s,
+CRATER_API CraterStatus crater_standard_scaler_transform(const CraterStandardScaler *s,
                                               const CraterMatrixView *X,
                                               CraterMatrix *X_out);
-CraterStatus crater_standard_scaler_fit_transform(CraterStandardScaler *s,
+CRATER_API CraterStatus crater_standard_scaler_fit_transform(CraterStandardScaler *s,
                                                   const CraterMatrixView *X,
                                                   CraterMatrix *X_out);
-CraterStatus crater_standard_scaler_inverse_transform(
+CRATER_API CraterStatus crater_standard_scaler_inverse_transform(
     const CraterStandardScaler *s, const CraterMatrixView *X,
     CraterMatrix *X_out);
-CraterStatus crater_standard_scaler_save(const CraterStandardScaler *s,
+CRATER_API CraterStatus crater_standard_scaler_save(const CraterStandardScaler *s,
                                          CraterWriter *w);
-CraterStatus crater_standard_scaler_load(CraterStandardScaler *s,
+CRATER_API CraterStatus crater_standard_scaler_load(CraterStandardScaler *s,
                                          CraterReader *r);
 
 /* =========================================================================
@@ -60,22 +60,22 @@ typedef struct CraterMinMaxScaler {
     double *min_offset;
 } CraterMinMaxScaler;
 
-void crater_minmax_scaler_init(CraterMinMaxScaler *s, double feature_min,
+CRATER_API void crater_minmax_scaler_init(CraterMinMaxScaler *s, double feature_min,
                                double feature_max);
-void crater_minmax_scaler_destroy(CraterMinMaxScaler *s);
-CraterStatus crater_minmax_scaler_fit(CraterMinMaxScaler *s,
+CRATER_API void crater_minmax_scaler_destroy(CraterMinMaxScaler *s);
+CRATER_API CraterStatus crater_minmax_scaler_fit(CraterMinMaxScaler *s,
                                       const CraterMatrixView *X);
-CraterStatus crater_minmax_scaler_fit_columnar(CraterMinMaxScaler *s,
+CRATER_API CraterStatus crater_minmax_scaler_fit_columnar(CraterMinMaxScaler *s,
                                                const CraterColumnarView *X);
-CraterStatus crater_minmax_scaler_transform(const CraterMinMaxScaler *s,
+CRATER_API CraterStatus crater_minmax_scaler_transform(const CraterMinMaxScaler *s,
                                             const CraterMatrixView *X,
                                             CraterMatrix *X_out);
-CraterStatus crater_minmax_scaler_inverse_transform(const CraterMinMaxScaler *s,
+CRATER_API CraterStatus crater_minmax_scaler_inverse_transform(const CraterMinMaxScaler *s,
                                                     const CraterMatrixView *X,
                                                     CraterMatrix *X_out);
-CraterStatus crater_minmax_scaler_save(const CraterMinMaxScaler *s,
+CRATER_API CraterStatus crater_minmax_scaler_save(const CraterMinMaxScaler *s,
                                        CraterWriter *w);
-CraterStatus crater_minmax_scaler_load(CraterMinMaxScaler *s, CraterReader *r);
+CRATER_API CraterStatus crater_minmax_scaler_load(CraterMinMaxScaler *s, CraterReader *r);
 
 /* =========================================================================
  * RobustScaler: centers on median and scales by interquartile range (q_hi - q_lo)
@@ -91,20 +91,20 @@ typedef struct CraterRobustScaler {
     double *scale;
 } CraterRobustScaler;
 
-void crater_robust_scaler_init(CraterRobustScaler *s, bool with_centering,
+CRATER_API void crater_robust_scaler_init(CraterRobustScaler *s, bool with_centering,
                                bool with_scaling, double q_low, double q_high);
-void crater_robust_scaler_destroy(CraterRobustScaler *s);
-CraterStatus crater_robust_scaler_fit(CraterRobustScaler *s,
+CRATER_API void crater_robust_scaler_destroy(CraterRobustScaler *s);
+CRATER_API CraterStatus crater_robust_scaler_fit(CraterRobustScaler *s,
                                       const CraterMatrixView *X);
-CraterStatus crater_robust_scaler_transform(const CraterRobustScaler *s,
+CRATER_API CraterStatus crater_robust_scaler_transform(const CraterRobustScaler *s,
                                             const CraterMatrixView *X,
                                             CraterMatrix *X_out);
-CraterStatus crater_robust_scaler_inverse_transform(const CraterRobustScaler *s,
+CRATER_API CraterStatus crater_robust_scaler_inverse_transform(const CraterRobustScaler *s,
                                                     const CraterMatrixView *X,
                                                     CraterMatrix *X_out);
-CraterStatus crater_robust_scaler_save(const CraterRobustScaler *s,
+CRATER_API CraterStatus crater_robust_scaler_save(const CraterRobustScaler *s,
                                        CraterWriter *w);
-CraterStatus crater_robust_scaler_load(CraterRobustScaler *s, CraterReader *r);
+CRATER_API CraterStatus crater_robust_scaler_load(CraterRobustScaler *s, CraterReader *r);
 
 /* =========================================================================
  * MaxAbsScaler: scales each feature by its maximum absolute value
@@ -116,19 +116,19 @@ typedef struct CraterMaxAbsScaler {
     double *scale;
 } CraterMaxAbsScaler;
 
-void crater_maxabs_scaler_init(CraterMaxAbsScaler *s);
-void crater_maxabs_scaler_destroy(CraterMaxAbsScaler *s);
-CraterStatus crater_maxabs_scaler_fit(CraterMaxAbsScaler *s,
+CRATER_API void crater_maxabs_scaler_init(CraterMaxAbsScaler *s);
+CRATER_API void crater_maxabs_scaler_destroy(CraterMaxAbsScaler *s);
+CRATER_API CraterStatus crater_maxabs_scaler_fit(CraterMaxAbsScaler *s,
                                       const CraterMatrixView *X);
-CraterStatus crater_maxabs_scaler_transform(const CraterMaxAbsScaler *s,
+CRATER_API CraterStatus crater_maxabs_scaler_transform(const CraterMaxAbsScaler *s,
                                             const CraterMatrixView *X,
                                             CraterMatrix *X_out);
-CraterStatus crater_maxabs_scaler_inverse_transform(const CraterMaxAbsScaler *s,
+CRATER_API CraterStatus crater_maxabs_scaler_inverse_transform(const CraterMaxAbsScaler *s,
                                                     const CraterMatrixView *X,
                                                     CraterMatrix *X_out);
-CraterStatus crater_maxabs_scaler_save(const CraterMaxAbsScaler *s,
+CRATER_API CraterStatus crater_maxabs_scaler_save(const CraterMaxAbsScaler *s,
                                        CraterWriter *w);
-CraterStatus crater_maxabs_scaler_load(CraterMaxAbsScaler *s, CraterReader *r);
+CRATER_API CraterStatus crater_maxabs_scaler_load(CraterMaxAbsScaler *s, CraterReader *r);
 
 /* =========================================================================
  * Normalizer: scales individual samples (rows) to unit norm (L1, L2, Max)
@@ -139,7 +139,7 @@ typedef enum CraterNormKind {
     CRATER_NORM_MAX = 2
 } CraterNormKind;
 
-CraterStatus crater_normalize(const CraterMatrixView *X, CraterNormKind norm,
+CRATER_API CraterStatus crater_normalize(const CraterMatrixView *X, CraterNormKind norm,
                               CraterMatrix *X_out);
 
 /* =========================================================================
@@ -160,18 +160,18 @@ typedef struct CraterSimpleImputer {
     double *statistics;
 } CraterSimpleImputer;
 
-void crater_simple_imputer_init(CraterSimpleImputer *imp,
+CRATER_API void crater_simple_imputer_init(CraterSimpleImputer *imp,
                                 CraterImputeStrategy strategy,
                                 double fill_value);
-void crater_simple_imputer_destroy(CraterSimpleImputer *imp);
-CraterStatus crater_simple_imputer_fit(CraterSimpleImputer *imp,
+CRATER_API void crater_simple_imputer_destroy(CraterSimpleImputer *imp);
+CRATER_API CraterStatus crater_simple_imputer_fit(CraterSimpleImputer *imp,
                                        const CraterMatrixView *X);
-CraterStatus crater_simple_imputer_transform(const CraterSimpleImputer *imp,
+CRATER_API CraterStatus crater_simple_imputer_transform(const CraterSimpleImputer *imp,
                                              const CraterMatrixView *X,
                                              CraterMatrix *X_out);
-CraterStatus crater_simple_imputer_save(const CraterSimpleImputer *imp,
+CRATER_API CraterStatus crater_simple_imputer_save(const CraterSimpleImputer *imp,
                                         CraterWriter *w);
-CraterStatus crater_simple_imputer_load(CraterSimpleImputer *imp,
+CRATER_API CraterStatus crater_simple_imputer_load(CraterSimpleImputer *imp,
                                         CraterReader *r);
 
 /* =========================================================================
@@ -183,19 +183,19 @@ typedef struct CraterLabelEncoder {
     int64_t *classes;
 } CraterLabelEncoder;
 
-void crater_label_encoder_init(CraterLabelEncoder *enc);
-void crater_label_encoder_destroy(CraterLabelEncoder *enc);
-CraterStatus crater_label_encoder_fit(CraterLabelEncoder *enc,
+CRATER_API void crater_label_encoder_init(CraterLabelEncoder *enc);
+CRATER_API void crater_label_encoder_destroy(CraterLabelEncoder *enc);
+CRATER_API CraterStatus crater_label_encoder_fit(CraterLabelEncoder *enc,
                                       const int64_t *y, size_t n);
-CraterStatus crater_label_encoder_transform(const CraterLabelEncoder *enc,
+CRATER_API CraterStatus crater_label_encoder_transform(const CraterLabelEncoder *enc,
                                             const int64_t *y, size_t n,
                                             int64_t *y_out);
-CraterStatus crater_label_encoder_inverse_transform(
+CRATER_API CraterStatus crater_label_encoder_inverse_transform(
     const CraterLabelEncoder *enc, const int64_t *y_enc, size_t n,
     int64_t *y_out);
-CraterStatus crater_label_encoder_save(const CraterLabelEncoder *enc,
+CRATER_API CraterStatus crater_label_encoder_save(const CraterLabelEncoder *enc,
                                        CraterWriter *w);
-CraterStatus crater_label_encoder_load(CraterLabelEncoder *enc,
+CRATER_API CraterStatus crater_label_encoder_load(CraterLabelEncoder *enc,
                                        CraterReader *r);
 
 /* =========================================================================
@@ -210,13 +210,13 @@ typedef struct CraterOrdinalEncoder {
     int64_t **categories;
 } CraterOrdinalEncoder;
 
-void crater_ordinal_encoder_init(CraterOrdinalEncoder *enc, bool handle_unknown,
+CRATER_API void crater_ordinal_encoder_init(CraterOrdinalEncoder *enc, bool handle_unknown,
                                  double unknown_value);
-void crater_ordinal_encoder_destroy(CraterOrdinalEncoder *enc);
-CraterStatus crater_ordinal_encoder_fit(CraterOrdinalEncoder *enc,
+CRATER_API void crater_ordinal_encoder_destroy(CraterOrdinalEncoder *enc);
+CRATER_API CraterStatus crater_ordinal_encoder_fit(CraterOrdinalEncoder *enc,
                                         const int64_t *X_cat, size_t n_rows,
                                         size_t n_cols);
-CraterStatus crater_ordinal_encoder_transform(const CraterOrdinalEncoder *enc,
+CRATER_API CraterStatus crater_ordinal_encoder_transform(const CraterOrdinalEncoder *enc,
                                               const int64_t *X_cat,
                                               size_t n_rows, size_t n_cols,
                                               CraterMatrix *X_out);
@@ -234,19 +234,19 @@ typedef struct CraterOneHotEncoder {
     int64_t **categories;
 } CraterOneHotEncoder;
 
-void crater_onehot_encoder_init(CraterOneHotEncoder *enc, bool drop_first,
+CRATER_API void crater_onehot_encoder_init(CraterOneHotEncoder *enc, bool drop_first,
                                 bool handle_unknown_ignore);
-void crater_onehot_encoder_destroy(CraterOneHotEncoder *enc);
-CraterStatus crater_onehot_encoder_fit(CraterOneHotEncoder *enc,
+CRATER_API void crater_onehot_encoder_destroy(CraterOneHotEncoder *enc);
+CRATER_API CraterStatus crater_onehot_encoder_fit(CraterOneHotEncoder *enc,
                                        const int64_t *X_cat, size_t n_rows,
                                        size_t n_cols);
-CraterStatus crater_onehot_encoder_transform(const CraterOneHotEncoder *enc,
+CRATER_API CraterStatus crater_onehot_encoder_transform(const CraterOneHotEncoder *enc,
                                              const int64_t *X_cat,
                                              size_t n_rows, size_t n_cols,
                                              CraterMatrix *X_out);
-CraterStatus crater_onehot_encoder_save(const CraterOneHotEncoder *enc,
+CRATER_API CraterStatus crater_onehot_encoder_save(const CraterOneHotEncoder *enc,
                                         CraterWriter *w);
-CraterStatus crater_onehot_encoder_load(CraterOneHotEncoder *enc,
+CRATER_API CraterStatus crater_onehot_encoder_load(CraterOneHotEncoder *enc,
                                         CraterReader *r);
 
 /* =========================================================================
@@ -258,9 +258,9 @@ typedef struct CraterPolynomialFeatures {
     bool include_bias;
 } CraterPolynomialFeatures;
 
-size_t crater_poly_n_output_features(size_t n_features, size_t degree,
+CRATER_API size_t crater_poly_n_output_features(size_t n_features, size_t degree,
                                      bool interaction_only, bool include_bias);
-CraterStatus crater_poly_transform(const CraterPolynomialFeatures *pf,
+CRATER_API CraterStatus crater_poly_transform(const CraterPolynomialFeatures *pf,
                                    const CraterMatrixView *X,
                                    CraterMatrix *X_out);
 

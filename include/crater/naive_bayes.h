@@ -29,24 +29,24 @@ typedef struct CraterGaussianNB {
     double *var;          /* n_classes x n_features (variances + epsilon) */
 } CraterGaussianNB;
 
-void crater_gaussian_nb_init(CraterGaussianNB *m, double var_smoothing);
-void crater_gaussian_nb_destroy(CraterGaussianNB *m);
-CraterStatus crater_gaussian_nb_fit(CraterGaussianNB *m,
+CRATER_API void crater_gaussian_nb_init(CraterGaussianNB *m, double var_smoothing);
+CRATER_API void crater_gaussian_nb_destroy(CraterGaussianNB *m);
+CRATER_API CraterStatus crater_gaussian_nb_fit(CraterGaussianNB *m,
                                     const CraterMatrixView *X,
                                     const int64_t *y,
                                     const double *sample_weight);
-CraterStatus crater_gaussian_nb_predict_log_proba(const CraterGaussianNB *m,
+CRATER_API CraterStatus crater_gaussian_nb_predict_log_proba(const CraterGaussianNB *m,
                                                   const CraterMatrixView *X,
                                                   double *log_proba_out);
-CraterStatus crater_gaussian_nb_predict_proba(const CraterGaussianNB *m,
+CRATER_API CraterStatus crater_gaussian_nb_predict_proba(const CraterGaussianNB *m,
                                               const CraterMatrixView *X,
                                               double *proba_out);
-CraterStatus crater_gaussian_nb_predict(const CraterGaussianNB *m,
+CRATER_API CraterStatus crater_gaussian_nb_predict(const CraterGaussianNB *m,
                                         const CraterMatrixView *X,
                                         int64_t *y_out);
-CraterStatus crater_gaussian_nb_save(const CraterGaussianNB *m,
+CRATER_API CraterStatus crater_gaussian_nb_save(const CraterGaussianNB *m,
                                      CraterWriter *w);
-CraterStatus crater_gaussian_nb_load(CraterGaussianNB *m, CraterReader *r);
+CRATER_API CraterStatus crater_gaussian_nb_load(CraterGaussianNB *m, CraterReader *r);
 
 /* =========================================================================
  * Multinomial Naive Bayes (Dense & Sparse CSR)
@@ -64,37 +64,37 @@ typedef struct CraterMultinomialNB {
     double *feature_log_prob;  /* n_classes x n_features */
 } CraterMultinomialNB;
 
-void crater_multinomial_nb_init(CraterMultinomialNB *m, double alpha,
+CRATER_API void crater_multinomial_nb_init(CraterMultinomialNB *m, double alpha,
                                 bool fit_prior);
-void crater_multinomial_nb_destroy(CraterMultinomialNB *m);
-CraterStatus crater_multinomial_nb_fit(CraterMultinomialNB *m,
+CRATER_API void crater_multinomial_nb_destroy(CraterMultinomialNB *m);
+CRATER_API CraterStatus crater_multinomial_nb_fit(CraterMultinomialNB *m,
                                        const CraterMatrixView *X,
                                        const int64_t *y,
                                        const double *sample_weight);
-CraterStatus crater_multinomial_nb_fit_csr(CraterMultinomialNB *m,
+CRATER_API CraterStatus crater_multinomial_nb_fit_csr(CraterMultinomialNB *m,
                                            const CraterCsrMatrix *X,
                                            const int64_t *y,
                                            const double *sample_weight);
-CraterStatus crater_multinomial_nb_predict_log_proba(
+CRATER_API CraterStatus crater_multinomial_nb_predict_log_proba(
     const CraterMultinomialNB *m, const CraterMatrixView *X,
     double *log_proba_out);
-CraterStatus crater_multinomial_nb_predict_proba(const CraterMultinomialNB *m,
+CRATER_API CraterStatus crater_multinomial_nb_predict_proba(const CraterMultinomialNB *m,
                                                  const CraterMatrixView *X,
                                                  double *proba_out);
-CraterStatus crater_multinomial_nb_predict(const CraterMultinomialNB *m,
+CRATER_API CraterStatus crater_multinomial_nb_predict(const CraterMultinomialNB *m,
                                            const CraterMatrixView *X,
                                            int64_t *y_out);
-CraterStatus crater_multinomial_nb_predict_log_proba_csr(
+CRATER_API CraterStatus crater_multinomial_nb_predict_log_proba_csr(
     const CraterMultinomialNB *m, const CraterCsrMatrix *X,
     double *log_proba_out);
-CraterStatus crater_multinomial_nb_predict_proba_csr(
+CRATER_API CraterStatus crater_multinomial_nb_predict_proba_csr(
     const CraterMultinomialNB *m, const CraterCsrMatrix *X, double *proba_out);
-CraterStatus crater_multinomial_nb_predict_csr(const CraterMultinomialNB *m,
+CRATER_API CraterStatus crater_multinomial_nb_predict_csr(const CraterMultinomialNB *m,
                                                const CraterCsrMatrix *X,
                                                int64_t *y_out);
-CraterStatus crater_multinomial_nb_save(const CraterMultinomialNB *m,
+CRATER_API CraterStatus crater_multinomial_nb_save(const CraterMultinomialNB *m,
                                         CraterWriter *w);
-CraterStatus crater_multinomial_nb_load(CraterMultinomialNB *m,
+CRATER_API CraterStatus crater_multinomial_nb_load(CraterMultinomialNB *m,
                                         CraterReader *r);
 
 #ifdef __cplusplus

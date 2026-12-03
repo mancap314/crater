@@ -54,29 +54,29 @@ typedef struct CraterColumnTransformer {
     size_t n_output_features;
 } CraterColumnTransformer;
 
-void crater_col_transformer_init(CraterColumnTransformer *ct);
-void crater_col_transformer_destroy(CraterColumnTransformer *ct);
-CraterStatus crater_col_transformer_add(CraterColumnTransformer *ct,
+CRATER_API void crater_col_transformer_init(CraterColumnTransformer *ct);
+CRATER_API void crater_col_transformer_destroy(CraterColumnTransformer *ct);
+CRATER_API CraterStatus crater_col_transformer_add(CraterColumnTransformer *ct,
                                         CraterColTransformKind kind,
                                         void *transformer,
                                         const size_t *col_indices,
                                         size_t n_cols);
-CraterStatus crater_col_transformer_add_passthrough(CraterColumnTransformer *ct,
+CRATER_API CraterStatus crater_col_transformer_add_passthrough(CraterColumnTransformer *ct,
                                                     const size_t *col_indices,
                                                     size_t n_cols);
-CraterStatus crater_col_transformer_add_normalizer(CraterColumnTransformer *ct,
+CRATER_API CraterStatus crater_col_transformer_add_normalizer(CraterColumnTransformer *ct,
                                                    CraterNormKind norm,
                                                    const size_t *col_indices,
                                                    size_t n_cols);
-CraterStatus crater_col_transformer_fit_transform(CraterColumnTransformer *ct,
+CRATER_API CraterStatus crater_col_transformer_fit_transform(CraterColumnTransformer *ct,
                                                   const CraterMatrixView *X,
                                                   CraterMatrix *X_out);
-CraterStatus crater_col_transformer_transform(const CraterColumnTransformer *ct,
+CRATER_API CraterStatus crater_col_transformer_transform(const CraterColumnTransformer *ct,
                                               const CraterMatrixView *X,
                                               CraterMatrix *X_out);
-CraterStatus crater_col_transformer_save(const CraterColumnTransformer *ct,
+CRATER_API CraterStatus crater_col_transformer_save(const CraterColumnTransformer *ct,
                                          CraterWriter *w);
-CraterStatus crater_col_transformer_load(CraterColumnTransformer *ct,
+CRATER_API CraterStatus crater_col_transformer_load(CraterColumnTransformer *ct,
                                          CraterReader *r);
 
 /* =========================================================================
@@ -131,47 +131,47 @@ typedef struct CraterPipeline {
     bool owns_estimator;
 } CraterPipeline;
 
-void crater_pipeline_init(CraterPipeline *p);
-void crater_pipeline_destroy(CraterPipeline *p);
-CraterStatus crater_pipeline_add_step(CraterPipeline *p, CraterStepKind kind,
+CRATER_API void crater_pipeline_init(CraterPipeline *p);
+CRATER_API void crater_pipeline_destroy(CraterPipeline *p);
+CRATER_API CraterStatus crater_pipeline_add_step(CraterPipeline *p, CraterStepKind kind,
                                       void *transformer);
-CraterStatus crater_pipeline_add_normalizer(CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_add_normalizer(CraterPipeline *p,
                                             CraterNormKind norm);
-CraterStatus crater_pipeline_set_estimator(CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_set_estimator(CraterPipeline *p,
                                            CraterEstimatorKind kind,
                                            void *estimator);
 
 /* Fit all transformer steps sequentially and produce transformed matrix X_out. */
-CraterStatus crater_pipeline_fit_transform(CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_fit_transform(CraterPipeline *p,
                                            const CraterMatrixView *X,
                                            CraterMatrix *X_out);
 
 /* Apply all fitted transformer steps sequentially to X -> X_out. */
-CraterStatus crater_pipeline_transform(const CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_transform(const CraterPipeline *p,
                                        const CraterMatrixView *X,
                                        CraterMatrix *X_out);
 
 /* End-to-end fit & predict when an estimator is attached. */
-CraterStatus crater_pipeline_fit_reg(CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_fit_reg(CraterPipeline *p,
                                      const CraterMatrixView *X, const double *y,
                                      const double *sample_weight);
-CraterStatus crater_pipeline_fit_clf(CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_fit_clf(CraterPipeline *p,
                                      const CraterMatrixView *X,
                                      const int64_t *y,
                                      const double *sample_weight);
-CraterStatus crater_pipeline_predict_reg(const CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_predict_reg(const CraterPipeline *p,
                                          const CraterMatrixView *X,
                                          double *y_out);
-CraterStatus crater_pipeline_predict_clf(const CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_predict_clf(const CraterPipeline *p,
                                          const CraterMatrixView *X,
                                          int64_t *y_out);
-CraterStatus crater_pipeline_predict_proba(const CraterPipeline *p,
+CRATER_API CraterStatus crater_pipeline_predict_proba(const CraterPipeline *p,
                                            const CraterMatrixView *X,
                                            double *proba_out);
 
 /* Single-artifact binary serialization for the entire pipeline + estimator. */
-CraterStatus crater_pipeline_save(const CraterPipeline *p, CraterWriter *w);
-CraterStatus crater_pipeline_load(CraterPipeline *p, CraterReader *r);
+CRATER_API CraterStatus crater_pipeline_save(const CraterPipeline *p, CraterWriter *w);
+CRATER_API CraterStatus crater_pipeline_load(CraterPipeline *p, CraterReader *r);
 
 #ifdef __cplusplus
 }

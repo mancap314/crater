@@ -56,25 +56,25 @@ typedef struct CraterDecisionTreeClassifier {
     double *leaf_probas; /* flattened [n_leaves * n_classes] */
 } CraterDecisionTreeClassifier;
 
-void crater_dt_clf_init(CraterDecisionTreeClassifier *m,
+CRATER_API void crater_dt_clf_init(CraterDecisionTreeClassifier *m,
                         CraterTreeParams params);
-void crater_dt_clf_destroy(CraterDecisionTreeClassifier *m);
-CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
+CRATER_API void crater_dt_clf_destroy(CraterDecisionTreeClassifier *m);
+CRATER_API CraterStatus crater_dt_clf_fit(CraterDecisionTreeClassifier *m,
                                const CraterMatrixView *X, const int64_t *y,
                                const double *sample_weight);
 /* Zero-copy columnar fit directly over CraterColumnarView (no transpose). */
-CraterStatus crater_dt_clf_fit_columnar(CraterDecisionTreeClassifier *m,
+CRATER_API CraterStatus crater_dt_clf_fit_columnar(CraterDecisionTreeClassifier *m,
                                         const CraterColumnarView *X,
                                         const int64_t *y,
                                         const double *sample_weight);
-CraterStatus crater_dt_clf_predict_proba(const CraterDecisionTreeClassifier *m,
+CRATER_API CraterStatus crater_dt_clf_predict_proba(const CraterDecisionTreeClassifier *m,
                                          const CraterMatrixView *X,
                                          double *proba_out);
-CraterStatus crater_dt_clf_predict(const CraterDecisionTreeClassifier *m,
+CRATER_API CraterStatus crater_dt_clf_predict(const CraterDecisionTreeClassifier *m,
                                    const CraterMatrixView *X, int64_t *y_out);
-CraterStatus crater_dt_clf_save(const CraterDecisionTreeClassifier *m,
+CRATER_API CraterStatus crater_dt_clf_save(const CraterDecisionTreeClassifier *m,
                                 CraterWriter *w);
-CraterStatus crater_dt_clf_load(CraterDecisionTreeClassifier *m,
+CRATER_API CraterStatus crater_dt_clf_load(CraterDecisionTreeClassifier *m,
                                 CraterReader *r);
 
 /* =========================================================================
@@ -90,21 +90,21 @@ typedef struct CraterDecisionTreeRegressor {
     CraterTreeNode *nodes;
 } CraterDecisionTreeRegressor;
 
-void crater_dt_reg_init(CraterDecisionTreeRegressor *m,
+CRATER_API void crater_dt_reg_init(CraterDecisionTreeRegressor *m,
                         CraterTreeParams params);
-void crater_dt_reg_destroy(CraterDecisionTreeRegressor *m);
-CraterStatus crater_dt_reg_fit(CraterDecisionTreeRegressor *m,
+CRATER_API void crater_dt_reg_destroy(CraterDecisionTreeRegressor *m);
+CRATER_API CraterStatus crater_dt_reg_fit(CraterDecisionTreeRegressor *m,
                                const CraterMatrixView *X, const double *y,
                                const double *sample_weight);
-CraterStatus crater_dt_reg_fit_columnar(CraterDecisionTreeRegressor *m,
+CRATER_API CraterStatus crater_dt_reg_fit_columnar(CraterDecisionTreeRegressor *m,
                                         const CraterColumnarView *X,
                                         const double *y,
                                         const double *sample_weight);
-CraterStatus crater_dt_reg_predict(const CraterDecisionTreeRegressor *m,
+CRATER_API CraterStatus crater_dt_reg_predict(const CraterDecisionTreeRegressor *m,
                                    const CraterMatrixView *X, double *y_out);
-CraterStatus crater_dt_reg_save(const CraterDecisionTreeRegressor *m,
+CRATER_API CraterStatus crater_dt_reg_save(const CraterDecisionTreeRegressor *m,
                                 CraterWriter *w);
-CraterStatus crater_dt_reg_load(CraterDecisionTreeRegressor *m,
+CRATER_API CraterStatus crater_dt_reg_load(CraterDecisionTreeRegressor *m,
                                 CraterReader *r);
 
 /* =========================================================================
@@ -134,23 +134,23 @@ typedef struct CraterRandomForestClassifier {
     CraterDecisionTreeClassifier *trees;
 } CraterRandomForestClassifier;
 
-void crater_rf_clf_init(CraterRandomForestClassifier *m, CraterRFParams params);
-void crater_rf_clf_destroy(CraterRandomForestClassifier *m);
-CraterStatus crater_rf_clf_fit(CraterRandomForestClassifier *m,
+CRATER_API void crater_rf_clf_init(CraterRandomForestClassifier *m, CraterRFParams params);
+CRATER_API void crater_rf_clf_destroy(CraterRandomForestClassifier *m);
+CRATER_API CraterStatus crater_rf_clf_fit(CraterRandomForestClassifier *m,
                                const CraterMatrixView *X, const int64_t *y,
                                const double *sample_weight);
-CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
+CRATER_API CraterStatus crater_rf_clf_fit_columnar(CraterRandomForestClassifier *m,
                                         const CraterColumnarView *X,
                                         const int64_t *y,
                                         const double *sample_weight);
-CraterStatus crater_rf_clf_predict_proba(const CraterRandomForestClassifier *m,
+CRATER_API CraterStatus crater_rf_clf_predict_proba(const CraterRandomForestClassifier *m,
                                          const CraterMatrixView *X,
                                          double *proba_out);
-CraterStatus crater_rf_clf_predict(const CraterRandomForestClassifier *m,
+CRATER_API CraterStatus crater_rf_clf_predict(const CraterRandomForestClassifier *m,
                                    const CraterMatrixView *X, int64_t *y_out);
-CraterStatus crater_rf_clf_save(const CraterRandomForestClassifier *m,
+CRATER_API CraterStatus crater_rf_clf_save(const CraterRandomForestClassifier *m,
                                 CraterWriter *w);
-CraterStatus crater_rf_clf_load(CraterRandomForestClassifier *m,
+CRATER_API CraterStatus crater_rf_clf_load(CraterRandomForestClassifier *m,
                                 CraterReader *r);
 
 /* =========================================================================
@@ -165,34 +165,34 @@ typedef struct CraterRandomForestRegressor {
     CraterDecisionTreeRegressor *trees;
 } CraterRandomForestRegressor;
 
-void crater_rf_reg_init(CraterRandomForestRegressor *m, CraterRFParams params);
-void crater_rf_reg_destroy(CraterRandomForestRegressor *m);
-CraterStatus crater_rf_reg_fit(CraterRandomForestRegressor *m,
+CRATER_API void crater_rf_reg_init(CraterRandomForestRegressor *m, CraterRFParams params);
+CRATER_API void crater_rf_reg_destroy(CraterRandomForestRegressor *m);
+CRATER_API CraterStatus crater_rf_reg_fit(CraterRandomForestRegressor *m,
                                const CraterMatrixView *X, const double *y,
                                const double *sample_weight);
-CraterStatus crater_rf_reg_fit_columnar(CraterRandomForestRegressor *m,
+CRATER_API CraterStatus crater_rf_reg_fit_columnar(CraterRandomForestRegressor *m,
                                         const CraterColumnarView *X,
                                         const double *y,
                                         const double *sample_weight);
-CraterStatus crater_rf_reg_predict(const CraterRandomForestRegressor *m,
+CRATER_API CraterStatus crater_rf_reg_predict(const CraterRandomForestRegressor *m,
                                    const CraterMatrixView *X, double *y_out);
-CraterStatus crater_rf_reg_save(const CraterRandomForestRegressor *m,
+CRATER_API CraterStatus crater_rf_reg_save(const CraterRandomForestRegressor *m,
                                 CraterWriter *w);
-CraterStatus crater_rf_reg_load(CraterRandomForestRegressor *m,
+CRATER_API CraterStatus crater_rf_reg_load(CraterRandomForestRegressor *m,
                                 CraterReader *r);
 
 /* Internal shared helpers accepting zero-copy column pointer arrays cols[n_cols] */
-CraterStatus crater_tree_presort_columns(const double *const *cols,
+CRATER_API CraterStatus crater_tree_presort_columns(const double *const *cols,
                                          size_t n_rows, size_t n_cols,
                                          uint32_t **out_sorted_idx);
 
-CraterStatus crater_dt_clf_fit_columns(
+CRATER_API CraterStatus crater_dt_clf_fit_columns(
     CraterDecisionTreeClassifier *m, const double *const *cols, size_t n_rows,
     size_t n_cols, const int64_t *y_idx, size_t n_classes,
     const int64_t *classes, const uint32_t *sample_indices, size_t n_sub,
     const uint32_t *presorted_idx, const double *sample_weight);
 
-CraterStatus crater_dt_reg_fit_columns(
+CRATER_API CraterStatus crater_dt_reg_fit_columns(
     CraterDecisionTreeRegressor *m, const double *const *cols, size_t n_rows,
     size_t n_cols, const double *y, const uint32_t *sample_indices,
     size_t n_sub, const uint32_t *presorted_idx, const double *sample_weight);

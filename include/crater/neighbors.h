@@ -59,19 +59,19 @@ typedef struct CraterKNNClassifier {
     CraterKDTree kdtree;
 } CraterKNNClassifier;
 
-void crater_knn_clf_init(CraterKNNClassifier *m, size_t n_neighbors,
+CRATER_API void crater_knn_clf_init(CraterKNNClassifier *m, size_t n_neighbors,
                          CraterDistanceMetric metric, CraterKNNWeights weights,
                          CraterKNNAlgorithm algorithm);
-void crater_knn_clf_destroy(CraterKNNClassifier *m);
-CraterStatus crater_knn_clf_fit(CraterKNNClassifier *m,
+CRATER_API void crater_knn_clf_destroy(CraterKNNClassifier *m);
+CRATER_API CraterStatus crater_knn_clf_fit(CraterKNNClassifier *m,
                                 const CraterMatrixView *X, const int64_t *y);
-CraterStatus crater_knn_clf_predict_proba(const CraterKNNClassifier *m,
+CRATER_API CraterStatus crater_knn_clf_predict_proba(const CraterKNNClassifier *m,
                                           const CraterMatrixView *X,
                                           double *proba_out);
-CraterStatus crater_knn_clf_predict(const CraterKNNClassifier *m,
+CRATER_API CraterStatus crater_knn_clf_predict(const CraterKNNClassifier *m,
                                     const CraterMatrixView *X, int64_t *y_out);
-CraterStatus crater_knn_clf_save(const CraterKNNClassifier *m, CraterWriter *w);
-CraterStatus crater_knn_clf_load(CraterKNNClassifier *m, CraterReader *r);
+CRATER_API CraterStatus crater_knn_clf_save(const CraterKNNClassifier *m, CraterWriter *w);
+CRATER_API CraterStatus crater_knn_clf_load(CraterKNNClassifier *m, CraterReader *r);
 
 /* =========================================================================
  * k-Nearest Neighbors Regressor
@@ -90,16 +90,16 @@ typedef struct CraterKNNRegressor {
     CraterKDTree kdtree;
 } CraterKNNRegressor;
 
-void crater_knn_reg_init(CraterKNNRegressor *m, size_t n_neighbors,
+CRATER_API void crater_knn_reg_init(CraterKNNRegressor *m, size_t n_neighbors,
                          CraterDistanceMetric metric, CraterKNNWeights weights,
                          CraterKNNAlgorithm algorithm);
-void crater_knn_reg_destroy(CraterKNNRegressor *m);
-CraterStatus crater_knn_reg_fit(CraterKNNRegressor *m,
+CRATER_API void crater_knn_reg_destroy(CraterKNNRegressor *m);
+CRATER_API CraterStatus crater_knn_reg_fit(CraterKNNRegressor *m,
                                 const CraterMatrixView *X, const double *y);
-CraterStatus crater_knn_reg_predict(const CraterKNNRegressor *m,
+CRATER_API CraterStatus crater_knn_reg_predict(const CraterKNNRegressor *m,
                                     const CraterMatrixView *X, double *y_out);
-CraterStatus crater_knn_reg_save(const CraterKNNRegressor *m, CraterWriter *w);
-CraterStatus crater_knn_reg_load(CraterKNNRegressor *m, CraterReader *r);
+CRATER_API CraterStatus crater_knn_reg_save(const CraterKNNRegressor *m, CraterWriter *w);
+CRATER_API CraterStatus crater_knn_reg_load(CraterKNNRegressor *m, CraterReader *r);
 
 #ifdef __cplusplus
 }

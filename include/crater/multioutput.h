@@ -27,19 +27,19 @@ typedef struct CraterMultiOutputLinear {
     double *intercept; /* length n_targets */
 } CraterMultiOutputLinear;
 
-void crater_multi_linear_init(CraterMultiOutputLinear *m, double alpha,
+CRATER_API void crater_multi_linear_init(CraterMultiOutputLinear *m, double alpha,
                               bool fit_intercept);
-void crater_multi_linear_destroy(CraterMultiOutputLinear *m);
-CraterStatus crater_multi_linear_fit(CraterMultiOutputLinear *m,
+CRATER_API void crater_multi_linear_destroy(CraterMultiOutputLinear *m);
+CRATER_API CraterStatus crater_multi_linear_fit(CraterMultiOutputLinear *m,
                                      const CraterMatrixView *X,
                                      const CraterMatrixView *Y,
                                      const double *sample_weight);
-CraterStatus crater_multi_linear_predict(const CraterMultiOutputLinear *m,
+CRATER_API CraterStatus crater_multi_linear_predict(const CraterMultiOutputLinear *m,
                                          const CraterMatrixView *X,
                                          CraterMatrix *Y_out);
-CraterStatus crater_multi_linear_save(const CraterMultiOutputLinear *m,
+CRATER_API CraterStatus crater_multi_linear_save(const CraterMultiOutputLinear *m,
                                       CraterWriter *w);
-CraterStatus crater_multi_linear_load(CraterMultiOutputLinear *m,
+CRATER_API CraterStatus crater_multi_linear_load(CraterMultiOutputLinear *m,
                                       CraterReader *r);
 
 /* =========================================================================
@@ -55,14 +55,14 @@ typedef struct CraterMultiOutputRegressor {
     void **estimators; /* length n_targets, owned heap-allocated estimators */
 } CraterMultiOutputRegressor;
 
-void crater_multi_reg_init(CraterMultiOutputRegressor *m,
+CRATER_API void crater_multi_reg_init(CraterMultiOutputRegressor *m,
                            CraterEstimatorKind base_kind, void *base_template);
-void crater_multi_reg_destroy(CraterMultiOutputRegressor *m);
-CraterStatus crater_multi_reg_fit(CraterMultiOutputRegressor *m,
+CRATER_API void crater_multi_reg_destroy(CraterMultiOutputRegressor *m);
+CRATER_API CraterStatus crater_multi_reg_fit(CraterMultiOutputRegressor *m,
                                   const CraterMatrixView *X,
                                   const CraterMatrixView *Y,
                                   const double *sample_weight);
-CraterStatus crater_multi_reg_predict(const CraterMultiOutputRegressor *m,
+CRATER_API CraterStatus crater_multi_reg_predict(const CraterMultiOutputRegressor *m,
                                       const CraterMatrixView *X,
                                       CraterMatrix *Y_out);
 

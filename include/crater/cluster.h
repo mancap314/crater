@@ -26,21 +26,21 @@ typedef struct CraterKMeans {
     double *centers;  /* n_clusters x n_features row-major */
 } CraterKMeans;
 
-void crater_kmeans_init(CraterKMeans *m, size_t n_clusters, size_t n_init,
+CRATER_API void crater_kmeans_init(CraterKMeans *m, size_t n_clusters, size_t n_init,
                         size_t max_iter, double tol, uint64_t seed);
-void crater_kmeans_destroy(CraterKMeans *m);
-CraterStatus crater_kmeans_fit(CraterKMeans *m, const CraterMatrixView *X,
+CRATER_API void crater_kmeans_destroy(CraterKMeans *m);
+CRATER_API CraterStatus crater_kmeans_fit(CraterKMeans *m, const CraterMatrixView *X,
                                const double *sample_weight,
                                int64_t *labels_out);
-CraterStatus crater_kmeans_predict(const CraterKMeans *m,
+CRATER_API CraterStatus crater_kmeans_predict(const CraterKMeans *m,
                                    const CraterMatrixView *X,
                                    int64_t *labels_out);
 /* Computes Euclidean distances from each sample to each cluster center (n x k). */
-CraterStatus crater_kmeans_transform(const CraterKMeans *m,
+CRATER_API CraterStatus crater_kmeans_transform(const CraterKMeans *m,
                                      const CraterMatrixView *X,
                                      CraterMatrix *dist_out);
-CraterStatus crater_kmeans_save(const CraterKMeans *m, CraterWriter *w);
-CraterStatus crater_kmeans_load(CraterKMeans *m, CraterReader *r);
+CRATER_API CraterStatus crater_kmeans_save(const CraterKMeans *m, CraterWriter *w);
+CRATER_API CraterStatus crater_kmeans_load(CraterKMeans *m, CraterReader *r);
 
 /* =========================================================================
  * DBSCAN (Density-Based Spatial Clustering of Applications with Noise)
@@ -59,10 +59,10 @@ typedef struct CraterDBSCAN {
     uint32_t *core_indices; /* length n_core_samples */
 } CraterDBSCAN;
 
-void crater_dbscan_init(CraterDBSCAN *m, double eps, double min_samples,
+CRATER_API void crater_dbscan_init(CraterDBSCAN *m, double eps, double min_samples,
                         CraterDistanceMetric metric);
-void crater_dbscan_destroy(CraterDBSCAN *m);
-CraterStatus crater_dbscan_fit_predict(CraterDBSCAN *m,
+CRATER_API void crater_dbscan_destroy(CraterDBSCAN *m);
+CRATER_API CraterStatus crater_dbscan_fit_predict(CraterDBSCAN *m,
                                        const CraterMatrixView *X,
                                        const double *sample_weight,
                                        int64_t *labels_out);

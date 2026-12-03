@@ -1,41 +1,63 @@
-# Crater Architecture & Performance Engineering
+# Crater Architecture & Performance Engineering (`v1.0.0`)
 
-## 1. Dual Math Backend
+## 1. Dual Math Backend & Runtime SIMD Dispatch
 
-Crater abstracts all dense linear algebra behind `include/crater/math.h` with two interchangeable backends selected at CMake configure time:
+Crater abstracts dense linear algebra behind `include/crater/math.h` with two interchangeable backends selected at configure time:
 
 1. **Zero-Dependency Native Backend (default, `CRATER_ENABLE_OPENBLAS=OFF`):**
-   - **SIMD Level-1/2 BLAS (`src/math/blas.c`):** 4-way unrolled AVX2/FMA loops (`ddot`, `daxpy`, `dscal`, `dist_sq`, `dist_l1`, 4-row-unrolled `dgemv`) with clean portable C11 scalar fallbacks when compiled without `-march=native`.
-   - **GotoBLAS/BLIS-Style GEMM (`crater_dgemm`):** Cache-blocked (`MC=96, KC=256, NC=256`) panel packing feeding a `6×8` AVX2/FMA register-blocked micro-kernel (12 YMM accumulators + 2 B loads + 2 A broadcasts = exact 16-register x86_64 fit with zero register spills), parallelized over row panels of `C`.
-   - **Tall-Skinny `k`-Parallel SYRK (`crater_dsyrk`):** For $A^T A$ where $k \gg n$ (typical ML datasets: $n_{\text{samples}} \gg n_{\text{features}}$), partitions rows across threads so each worker accumulates a private L1/L2-resident $p \times p$ upper-triangle Gram tile with zero locking, then reduces once at the end.
+   - **Runtime SIMD Multi-Versioning (`crater_cpu_features()`):** Hot kernels in `src/math/blas.c`, `src/preprocess.c`, `src/svm_linear.c`, `src/svm_kernel.c`, `src/kmeans.c`, and `src/sparse.c` use `__attribute__((target("avx2,fma")))` on x86-64 and native NEON on ARM64, allowing portable binaries compiled without `-march=native` to still achieve full AVX2/FMA throughput on modern CPUs while falling back cleanly to portable C11 on older hardware.
+   - **GotoBLAS/BLIS-Style GEMM (`crater_dgemm`):** Cache-blocked (`MC=96, KC=256, NC=256`) panel packing feeding a `6×8` AVX2/FMA register-blocked micro-kernel (12 YMM accumulators + 2 B loads + 2 A broadcasts = exact 16-register x86-64 fit with zero spills), parallelized over row panels of `C`.
+   - **Tall-Skinny `k`-Parallel SYRK (`crater_dsyrk`):** Partitions sample rows across threads so each worker accumulates a private L1/L2-resident $p \times p$ upper-triangle Gram tile with zero locking, reducing once at the end.
    - **Pure C11 LAPACK (`src/math/lapack.c`):** Right-looking blocked Cholesky (`dpotrf`/`dpotrs`), Householder tridiagonalization + implicit QL with Wilkinson shifts (`dsyev_desc`), Golub-Kahan bidiagonal QR SVD (`dgesvd_thin`), and Halko-Martinsson-Tropp randomized SVD (`rsvd`).
 2. **OpenBLAS / LAPACKE Backend (`-DCRATER_ENABLE_OPENBLAS=ON`):**
-   - Dispatches directly to `cblas_ddot`, `cblas_daxpy`, `cblas_dscal`, `cblas_dgemv`, `cblas_dgemm`, `cblas_dsyrk`, `LAPACKE_dpotrf`, `LAPACKE_dpotrs`, `LAPACKE_dsyevd`, and `LAPACKE_dgesdd`.
+   - Dispatches directly to `cblas_*` and `LAPACKE_*`.
 
 ---
 
-## 2. Per-Algorithm Optimization Passes
+## 2. Re-entrant Thread Pool & Parallel Composition
 
-Each algorithm was profiled against `scikit-learn` and optimized in dedicated passes:
-
-| Algorithm | Key Bottleneck Found | Optimization Implemented | Measured Gain |
-| :--- | :--- | :--- | :---: |
-| **OLS / Ridge / PCA** | Allocating & copying centered $X_c$ ($O(np)$ memory traffic) + single-threaded `dsyrk` | Zero-copy Gram identity $X_c^T X_c = X^T X - n\bar{x}\bar{x}^T$ (with cancellation guard) + `k`-parallel `dsyrk` | **2.6×–4.1×** faster vs baseline |
-| **Lasso / ElasticNet** | $O(np)$ residual updates per sweep | Zero-copy Gram precomputation ($O(p)$ per coordinate update) + dual-gap stopping criterion | **1.6×–4.3×** faster vs baseline |
-| **Logistic Regression** | Per-evaluation heap allocs + fine-grained thread barrier overhead | Pre-allocated L-BFGS workspace buffers + tuned parallel threshold (`n >= 32k` / `m*n >= 1M`) | **19×–24×** vs `scikit-learn` |
-| **LinearSVC / LinearSVR** | Cross-TU `ddot`/`daxpy` calls + 64-bit `%` modulo in Fisher-Yates shuffle | Inlined AVX2/FMA `dot`/`axpy` + Lemire division-free multiply-high shuffle | **1.5×** faster vs baseline (**2.7×** vs sklearn) |
-| **Kernel SVC / SVR** | Scalar SMO gradient updates & redundant kernel evaluations | LRU doubly-linked kernel row cache + GEMV dot kernel rows + AVX2/FMA vectorized SMO gradient update | **2.3×** vs `scikit-learn` |
-| **Decision Trees & Random Forests** | $O(n \log n)$ sorting at every internal node & feature | Parallel global feature presorting (`crater_tree_presort_features`) shared across all RF trees + multiplicity weight map for linear top-level scans + parallel feature split search | **1.8×–2.4×** faster vs baseline |
-| **Histogram GBDT** | `qsort` binning overhead, 2 FP divisions per bin (including empty bins), 4 separate passes per split | Inlined quicksort binning, branchless 4-way unrolled histograms, unit-Hessian MSE fast path, single-division skip-empty-bin split scan, and fused L1-resident build+subtract+scan worker | **8.6×–12.5×** vs `scikit-learn` |
-| **k-Means** | Single-threaded k-means++ distance trials & cross-TU distance calls | Parallel greedy k-means++ candidate evaluation + inlined AVX2 `dist_sq` + Elkan triangle-inequality bounds | **16.7×** vs `scikit-learn` |
-| **k-NN** | Redundant training-set norm recomputation per query block | Precomputed training norms + GEMM-batched Euclidean + median-split KD-Tree for low-D | **13.5×** vs `scikit-learn` |
-| **StandardScaler** | Single-threaded two-pass statistics | Parallel thread-local AVX2 mean & variance reduction + parallel AVX2 affine transform | **3.3×** vs `scikit-learn` |
+`src/thread_pool.c` provides a persistent worker pool (`crater_global_pool()`) with dynamic work-stealing chunks. `crater_pool_parallel_for()` detects nested parallel calls via `pthread_mutex_trylock` and executes inner loops inline on the calling worker thread. This guarantees deadlock-free, zero-oversubscription execution when composing outer parallelism (`GridSearchCV`, `RandomizedSearchCV`, `MultiOutputRegressor`) over inner parallel estimators (`RandomForest`, `HistGBDT`, `dgemm`).
 
 ---
 
-## 3. Zero-Copy `crunch` Interoperability
+## 3. Sparse CSR Architecture (`src/sparse.c`)
 
-`include/crater/crater_crunch.h` directly reads `crunch`'s `CrTable`, `CrColumn`, `CrColumnStorage`, `CrStringView`, and 1-bit-per-row LSB-first `validity` bitmaps:
-- `CR_TYPE_F64` columns are borrowed directly as `const double *` (64-byte aligned) into `CraterColumnarView` without copying.
-- `CR_TYPE_I64` target columns are borrowed directly as `const int64_t *`.
-- `CR_TYPE_DICT` columns expose their `const int32_t *` dictionary codes and `CrStringView` vocabulary (`storage->dict_values`) with zero string allocation, or expand cleanly into one-hot columns via `crater_crunch_table_to_matrix`.
+`CraterCsrMatrix` stores `indptr` ($n+1$), `indices` ($\text{nnz}$ `uint32_t`), and `data` ($\text{nnz}$ `double`) in 64-byte aligned buffers:
+- **Sparse-Dense BLAS:** Runtime-dispatched AVX2/FMA row dot (`csr_dgemv`) and row AXPY (`csr_dgemm_dense`), parallelized across rows above threshold.
+- **Zero-Densification Solvers:**
+  - **Sparse Ridge:** Implicit-centering Conjugate Gradient evaluating $(X^T W X - W \mu\mu^T + \alpha I)v$ in $O(\text{nnz})$ per iteration.
+  - **Sparse Lasso / ElasticNet:** Exact $O(\text{nnz})$ centered CSC coordinate descent tracking scalar residual sum $S_r = \sum_i w_i r_i$ to avoid $O(n)$ dense vector updates per coordinate step.
+  - **Sparse Logistic:** Weight-normalized L-BFGS precomputing $X^T$ (`X_csc`) once so both forward $X w$ and backward $X^T d$ execute as parallel AVX2 `csr_dgemv`.
+  - **Sparse LinearSVC / LinearSVR:** LIBLINEAR sparse dual coordinate descent with active shrinking.
+  - **Sparse TruncatedSVD:** Halko-Martinsson-Tropp power iterations using precomputed `X_csc` + parallel AVX2 Cholesky-QR orthonormalization (`dsyrk` + `dpotrf` + `dgemm`, with MGS fallback for rank-deficient subspaces) — achieving a **12.8× speedup** over scalar MGS (**6.21×** faster than `scikit-learn`).
+
+---
+
+## 4. Production HistGBDT v2 & Direct Columnar Ingest
+
+- **HistGBDT v2 (`src/gbdt.c`):** 256-bin quantile discretization (`bin 255` reserved for missing `NaN` / null-bitmap entries), optimal missing-value direction routing (`default_left`), sibling histogram subtraction, L1+L2 regularized Newton/median/quantile leaf updates (MSE, Huber, MAE, Quantile), validation-split early stopping, row/column subsampling, and Fisher-ordered categorical splits stored in 256-bit `cat_bitset[4]` masks.
+- **Zero-Copy Columnar Ingest (`CraterColumnarView`, `include/crater/crater_crunch.h`):** CART, Random Forest, HistGBDT, StandardScaler, and MinMaxScaler expose `*_fit_columnar` entry points that consume Structure-of-Arrays `const double *const *cols` and 1-bit LSB-first `validities` bitmaps directly from `crunch` `CrTable`/`CrColumn` buffers without materializing a row-major dense copy.
+
+---
+
+## 5. Per-Algorithm Optimization Summary
+
+| Algorithm | Key Optimization | Speedup vs `scikit-learn 1.9.1` |
+| :--- | :--- | :---: |
+| **OLS / Ridge / PCA** | Zero-copy Gram $X_c^T X_c = X^T X - n\bar{x}\bar{x}^T$ + `k`-parallel `dsyrk` | **1.98× – 42.1×** |
+| **Lasso / ElasticNet** | Zero-copy Gram CD ($O(p)$ per update) + dual-gap stopping | **26.4× – 27.5×** |
+| **Logistic Regression** | Pre-allocated L-BFGS workspace + weight-normalized step scaling | **11.4× – 20.9×** |
+| **LinearSVC / Kernel SVC** | AVX2 DCD with Lemire shuffle / LRU kernel cache + GEMV rows + AVX2 SMO | **2.36× – 2.57×** |
+| **CART & Random Forest** | Parallel global feature presorting shared across RF trees | **2.92× – 7.06×** |
+| **Histogram GBDT** | Branchless 4-way unrolled histograms + sibling subtraction + fused L1 worker | **1.15× – 1.54×** |
+| **k-Means / DBSCAN** | Parallel greedy k-means++ & Elkan bounds / Parallel AABB KD-Tree radius search | **9.91× – 11.3×** |
+| **GaussianNB / MultinomialNB** | Parallel variance/likelihood kernel + GEMM / sparse-GEMM log-prob evaluation | **2.56× – 4.76×** |
+| **Sparse CSR Ridge / Logistic / TSVD** | Precomputed `X_csc` parallel AVX2 SpMV/SpMM + Cholesky-QR | **1.33× – 6.21×** |
+
+---
+
+## 6. ABI, Symbol Visibility & Serialization Safety
+
+- Compiled with `-fvisibility=hidden` when building `libcrater.so.1.0.0` (`SOVERSION 1`), exporting strictly the **407 `CRATER_API` symbols** prefixed `crater_*` with zero internal symbol leakage.
+- Thread-local `crater_last_error()` provides structured error codes + contextual messages across all threads without shared locks.
+- Binary serialization (`docs/FORMAT.md`) enforces magic, format version, IEEE 802.3 CRC32, and pre-allocation length bounds checks, hardened with ~1M Clang `libFuzzer` + ASan/UBSan executions.

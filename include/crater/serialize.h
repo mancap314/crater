@@ -66,49 +66,49 @@ typedef struct CraterReader {
     CraterStatus status;
 } CraterReader;
 
-uint32_t crater_crc32(const uint8_t *data, size_t len);
+CRATER_API uint32_t crater_crc32(const uint8_t *data, size_t len);
 
 /* Writer API */
-void crater_writer_init(CraterWriter *w);
-void crater_writer_destroy(CraterWriter *w);
-CraterStatus crater_writer_begin_model(CraterWriter *w, CraterModelKind kind);
-CraterStatus crater_writer_finish_model(CraterWriter *w);
-CraterStatus crater_writer_save_file(const CraterWriter *w, const char *path);
+CRATER_API void crater_writer_init(CraterWriter *w);
+CRATER_API void crater_writer_destroy(CraterWriter *w);
+CRATER_API CraterStatus crater_writer_begin_model(CraterWriter *w, CraterModelKind kind);
+CRATER_API CraterStatus crater_writer_finish_model(CraterWriter *w);
+CRATER_API CraterStatus crater_writer_save_file(const CraterWriter *w, const char *path);
 
-void crater_write_u8(CraterWriter *w, uint8_t v);
-void crater_write_u32(CraterWriter *w, uint32_t v);
-void crater_write_u64(CraterWriter *w, uint64_t v);
-void crater_write_i32(CraterWriter *w, int32_t v);
-void crater_write_i64(CraterWriter *w, int64_t v);
-void crater_write_f64(CraterWriter *w, double v);
-void crater_write_bytes(CraterWriter *w, const void *src, size_t n);
-void crater_write_f64_array(CraterWriter *w, const double *arr, size_t n);
-void crater_write_i64_array(CraterWriter *w, const int64_t *arr, size_t n);
-void crater_write_i32_array(CraterWriter *w, const int32_t *arr, size_t n);
-void crater_write_str(CraterWriter *w, const char *s);
+CRATER_API void crater_write_u8(CraterWriter *w, uint8_t v);
+CRATER_API void crater_write_u32(CraterWriter *w, uint32_t v);
+CRATER_API void crater_write_u64(CraterWriter *w, uint64_t v);
+CRATER_API void crater_write_i32(CraterWriter *w, int32_t v);
+CRATER_API void crater_write_i64(CraterWriter *w, int64_t v);
+CRATER_API void crater_write_f64(CraterWriter *w, double v);
+CRATER_API void crater_write_bytes(CraterWriter *w, const void *src, size_t n);
+CRATER_API void crater_write_f64_array(CraterWriter *w, const double *arr, size_t n);
+CRATER_API void crater_write_i64_array(CraterWriter *w, const int64_t *arr, size_t n);
+CRATER_API void crater_write_i32_array(CraterWriter *w, const int32_t *arr, size_t n);
+CRATER_API void crater_write_str(CraterWriter *w, const char *s);
 
 /* Reader API */
-void crater_reader_init(CraterReader *r, const uint8_t *data, size_t len);
-CraterStatus crater_reader_load_file(const char *path, uint8_t **out_buf,
+CRATER_API void crater_reader_init(CraterReader *r, const uint8_t *data, size_t len);
+CRATER_API CraterStatus crater_reader_load_file(const char *path, uint8_t **out_buf,
                                      size_t *out_len);
-CraterStatus crater_reader_verify_model(CraterReader *r,
+CRATER_API CraterStatus crater_reader_verify_model(CraterReader *r,
                                         CraterModelKind expected_kind,
                                         CraterModelKind *out_kind);
 
-uint8_t crater_read_u8(CraterReader *r);
-uint32_t crater_read_u32(CraterReader *r);
-uint64_t crater_read_u64(CraterReader *r);
-int32_t crater_read_i32(CraterReader *r);
-int64_t crater_read_i64(CraterReader *r);
-double crater_read_f64(CraterReader *r);
-void crater_read_bytes(CraterReader *r, void *dst, size_t n);
-CraterStatus crater_read_f64_array_alloc(CraterReader *r, double **out_arr,
+CRATER_API uint8_t crater_read_u8(CraterReader *r);
+CRATER_API uint32_t crater_read_u32(CraterReader *r);
+CRATER_API uint64_t crater_read_u64(CraterReader *r);
+CRATER_API int32_t crater_read_i32(CraterReader *r);
+CRATER_API int64_t crater_read_i64(CraterReader *r);
+CRATER_API double crater_read_f64(CraterReader *r);
+CRATER_API void crater_read_bytes(CraterReader *r, void *dst, size_t n);
+CRATER_API CraterStatus crater_read_f64_array_alloc(CraterReader *r, double **out_arr,
                                          size_t *out_n);
-CraterStatus crater_read_i64_array_alloc(CraterReader *r, int64_t **out_arr,
+CRATER_API CraterStatus crater_read_i64_array_alloc(CraterReader *r, int64_t **out_arr,
                                          size_t *out_n);
-CraterStatus crater_read_i32_array_alloc(CraterReader *r, int32_t **out_arr,
+CRATER_API CraterStatus crater_read_i32_array_alloc(CraterReader *r, int32_t **out_arr,
                                          size_t *out_n);
-CraterStatus crater_read_str_alloc(CraterReader *r, char **out_str);
+CRATER_API CraterStatus crater_read_str_alloc(CraterReader *r, char **out_str);
 
 #ifdef __cplusplus
 }

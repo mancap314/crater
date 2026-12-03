@@ -33,7 +33,7 @@ typedef struct CraterSearchResult {
     size_t *chosen_indices; /* length n_candidates (maps eval idx -> grid idx) */
 } CraterSearchResult;
 
-void crater_search_result_destroy(CraterSearchResult *res);
+CRATER_API void crater_search_result_destroy(CraterSearchResult *res);
 
 /*
  * Exhaustive parallel k-fold GridSearchCV across `n_candidates` parameter
@@ -42,7 +42,7 @@ void crater_search_result_destroy(CraterSearchResult *res);
  * When `y_is_clf_i64` is true, `y` is treated as `const int64_t *` (and
  * `stratified` enables StratifiedKFold). Otherwise `y` is `const double *`.
  */
-CraterStatus crater_grid_search_cv(
+CRATER_API CraterStatus crater_grid_search_cv(
     const CraterMatrixView *X, const void *y, bool y_is_clf_i64,
     const void *param_grid, size_t n_candidates, size_t param_stride,
     size_t n_folds, bool stratified, uint64_t seed, CraterCvEvalFn eval_fn,
@@ -52,7 +52,7 @@ CraterStatus crater_grid_search_cv(
  * Parallel k-fold RandomizedSearchCV: samples up to `n_iter` distinct
  * candidates uniformly without replacement from `param_grid[0..n_grid_total-1]`.
  */
-CraterStatus crater_randomized_search_cv(
+CRATER_API CraterStatus crater_randomized_search_cv(
     const CraterMatrixView *X, const void *y, bool y_is_clf_i64,
     const void *param_grid, size_t n_grid_total, size_t n_iter,
     size_t param_stride, size_t n_folds, bool stratified, uint64_t seed,

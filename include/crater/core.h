@@ -9,9 +9,26 @@
 extern "C" {
 #endif
 
-#define CRATER_VERSION_MAJOR 0
-#define CRATER_VERSION_MINOR 1
+#define CRATER_VERSION_MAJOR 1
+#define CRATER_VERSION_MINOR 0
 #define CRATER_VERSION_PATCH 0
+#define CRATER_VERSION_STRING "1.0.0"
+
+#if defined(CRATER_SHARED)
+#if defined(_WIN32) || defined(__CYGWIN__)
+#if defined(CRATER_BUILDING_LIB)
+#define CRATER_API __declspec(dllexport)
+#else
+#define CRATER_API __declspec(dllimport)
+#endif
+#elif defined(__GNUC__) || defined(__clang__)
+#define CRATER_API __attribute__((visibility("default")))
+#else
+#define CRATER_API
+#endif
+#else
+#define CRATER_API
+#endif
 
 #define CRATER_CACHE_LINE 64u
 #define CRATER_SIMD_ALIGN 64u
@@ -46,19 +63,19 @@ typedef struct CraterError {
     char message[256];
 } CraterError;
 
-const char *crater_status_str(CraterStatus status);
-void crater_error_clear(CraterError *err);
-void crater_error_set(CraterError *err, CraterStatus code, const char *fmt, ...);
+CRATER_API const char *crater_status_str(CraterStatus status);
+CRATER_API void crater_error_clear(CraterError *err);
+CRATER_API void crater_error_set(CraterError *err, CraterStatus code, const char *fmt, ...);
 
 /* Thread-local structured error diagnostics populated on API failures. */
-const CraterError *crater_last_error(void);
-void crater_clear_last_error(void);
-CraterStatus crater_set_last_error(CraterStatus code, const char *fmt, ...);
+CRATER_API const CraterError *crater_last_error(void);
+CRATER_API void crater_clear_last_error(void);
+CRATER_API CraterStatus crater_set_last_error(CraterStatus code, const char *fmt, ...);
 
 /* Sample-weight validation and balanced class-weight computation helpers. */
-CraterStatus crater_validate_sample_weight(const double *sample_weight, size_t n,
+CRATER_API CraterStatus crater_validate_sample_weight(const double *sample_weight, size_t n,
                                            double *sum_out);
-CraterStatus crater_compute_clf_weights(const int64_t *y_idx, size_t n,
+CRATER_API CraterStatus crater_compute_clf_weights(const int64_t *y_idx, size_t n,
                                         size_t n_classes,
                                         const double *sample_weight,
                                         bool balanced, double **out_weights);
@@ -72,16 +89,16 @@ typedef struct CraterCpuFeatures {
     bool neon;
 } CraterCpuFeatures;
 
-CraterCpuFeatures crater_cpu_features(void);
-const char *crater_math_backend_name(void);
+CRATER_API CraterCpuFeatures crater_cpu_features(void);
+CRATER_API const char *crater_math_backend_name(void);
 
 /* Monotonic high-resolution wall clock in seconds. */
-double crater_wall_time_sec(void);
+CRATER_API double crater_wall_time_sec(void);
 
 /* 64-byte aligned heap allocation for SIMD-friendly buffers. */
-void *crater_aligned_alloc(size_t alignment, size_t size);
-void *crater_aligned_calloc(size_t alignment, size_t count, size_t elem_size);
-void crater_aligned_free(void *ptr);
+CRATER_API void *crater_aligned_alloc(size_t alignment, size_t size);
+CRATER_API void *crater_aligned_calloc(size_t alignment, size_t count, size_t elem_size);
+CRATER_API void crater_aligned_free(void *ptr);
 
 /* Bump-pointer arena allocator for fast scratch & tree node storage. */
 typedef struct CraterArenaBlock {
@@ -96,10 +113,10 @@ typedef struct CraterArena {
     size_t default_block_size;
 } CraterArena;
 
-void crater_arena_init(CraterArena *arena, size_t default_block_size);
-void *crater_arena_alloc(CraterArena *arena, size_t size, size_t align);
-void crater_arena_reset(CraterArena *arena);
-void crater_arena_destroy(CraterArena *arena);
+CRATER_API void crater_arena_init(CraterArena *arena, size_t default_block_size);
+CRATER_API void *crater_arena_alloc(CraterArena *arena, size_t size, size_t align);
+CRATER_API void crater_arena_reset(CraterArena *arena);
+CRATER_API void crater_arena_destroy(CraterArena *arena);
 
 /* Deterministic xoshiro256** PRNG seeded via SplitMix64. */
 typedef struct CraterRng {
@@ -108,12 +125,12 @@ typedef struct CraterRng {
     double spare_normal;
 } CraterRng;
 
-void crater_rng_seed(CraterRng *rng, uint64_t seed);
-uint64_t crater_rng_u64(CraterRng *rng);
-double crater_rng_uniform(CraterRng *rng); /* [0, 1) */
-double crater_rng_normal(CraterRng *rng);  /* N(0, 1) */
-size_t crater_rng_range(CraterRng *rng, size_t bound);
-void crater_rng_shuffle_size(CraterRng *rng, size_t *arr, size_t n);
+CRATER_API void crater_rng_seed(CraterRng *rng, uint64_t seed);
+CRATER_API uint64_t crater_rng_u64(CraterRng *rng);
+CRATER_API double crater_rng_uniform(CraterRng *rng); /* [0, 1) */
+CRATER_API double crater_rng_normal(CraterRng *rng);  /* N(0, 1) */
+CRATER_API size_t crater_rng_range(CraterRng *rng, size_t bound);
+CRATER_API void crater_rng_shuffle_size(CraterRng *rng, size_t *arr, size_t n);
 
 /*
  * Dense row-major double matrix (n_rows x n_cols).
@@ -147,21 +164,21 @@ typedef struct CraterColumnarView {
     const uint64_t *const *validities;
 } CraterColumnarView;
 
-CraterStatus crater_matrix_init(CraterMatrix *m, size_t n_rows, size_t n_cols);
-CraterStatus crater_matrix_zeros(CraterMatrix *m, size_t n_rows, size_t n_cols);
-CraterStatus crater_matrix_from_copy(CraterMatrix *m, const double *src,
+CRATER_API CraterStatus crater_matrix_init(CraterMatrix *m, size_t n_rows, size_t n_cols);
+CRATER_API CraterStatus crater_matrix_zeros(CraterMatrix *m, size_t n_rows, size_t n_cols);
+CRATER_API CraterStatus crater_matrix_from_copy(CraterMatrix *m, const double *src,
                                      size_t n_rows, size_t n_cols);
-CraterMatrix crater_matrix_wrap(double *data, size_t n_rows, size_t n_cols,
+CRATER_API CraterMatrix crater_matrix_wrap(double *data, size_t n_rows, size_t n_cols,
                                 size_t stride);
-CraterMatrixView crater_matrix_as_view(const CraterMatrix *m);
-CraterMatrixView crater_matrix_view_make(const double *data, size_t n_rows,
+CRATER_API CraterMatrixView crater_matrix_as_view(const CraterMatrix *m);
+CRATER_API CraterMatrixView crater_matrix_view_make(const double *data, size_t n_rows,
                                          size_t n_cols, size_t stride);
-CraterStatus crater_matrix_clone(const CraterMatrixView *src, CraterMatrix *dst);
-CraterStatus crater_matrix_transpose(const CraterMatrixView *src,
+CRATER_API CraterStatus crater_matrix_clone(const CraterMatrixView *src, CraterMatrix *dst);
+CRATER_API CraterStatus crater_matrix_transpose(const CraterMatrixView *src,
                                      CraterMatrix *dst);
-CraterStatus crater_matrix_from_columnar(const CraterColumnarView *src,
+CRATER_API CraterStatus crater_matrix_from_columnar(const CraterColumnarView *src,
                                          CraterMatrix *dst);
-void crater_matrix_destroy(CraterMatrix *m);
+CRATER_API void crater_matrix_destroy(CraterMatrix *m);
 
 CRATER_INLINE double crater_mat_get(const CraterMatrixView *m, size_t r,
                                     size_t c) {
