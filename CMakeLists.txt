@@ -14,7 +14,9 @@ option(CRATER_BUILD_TESTS "Build crater unit and integration tests" ON)
 option(CRATER_BUILD_BENCHES "Build crater benchmark suite" ON)
 option(CRATER_BUILD_EXAMPLES "Build crater example programs" ON)
 
-find_package(Threads REQUIRED)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+endif()
 
 set(CRATER_SOURCES
     src/core.c
@@ -66,11 +68,20 @@ target_include_directories(crater
         $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(crater
-    PUBLIC
-        Threads::Threads
-        m
-)
+if(NOT WIN32)
+    target_link_libraries(crater
+        PUBLIC
+            Threads::Threads
+            m
+    )
+    set(CRATER_PC_LIBS_PRIVATE "-lpthread -lm")
+elseif(MINGW)
+    target_compile_definitions(crater PUBLIC __USE_MINGW_ANSI_STDIO=1)
+    target_link_libraries(crater PUBLIC m)
+    set(CRATER_PC_LIBS_PRIVATE "-lm")
+else()
+    set(CRATER_PC_LIBS_PRIVATE "")
+endif()
 
 if(CRATER_ENABLE_OPENBLAS)
     find_package(PkgConfig QUIET)
@@ -102,17 +113,29 @@ else()
     message(STATUS "Crater math backend: Zero-dependency C11 + AVX2/FMA")
 endif()
 
-target_compile_options(crater PRIVATE
-    -Wall
-    -Wextra
-    -Werror
-    -Wshadow
-    -Wstrict-prototypes
-    -Wmissing-prototypes
-)
-
-if(CRATER_ENABLE_NATIVE_SIMD)
-    target_compile_options(crater PRIVATE -march=native)
+if(MSVC)
+    target_compile_options(crater PRIVATE /W4 /wd4100 /wd4244 /wd4267 /wd4996)
+    target_compile_definitions(crater PRIVATE _CRT_SECURE_NO_WARNINGS)
+    if(CRATER_ENABLE_NATIVE_SIMD)
+        target_compile_options(crater PRIVATE /arch:AVX2)
+    endif()
+    set(CRATER_EXTRA_WARN_FLAGS /W4 /wd4996)
+else()
+    target_compile_options(crater PRIVATE
+        -Wall
+        -Wextra
+        -Werror
+        -Wshadow
+        -Wstrict-prototypes
+        -Wmissing-prototypes
+    )
+    if(CRATER_ENABLE_NATIVE_SIMD)
+        target_compile_options(crater PRIVATE -march=native)
+    endif()
+    if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(crater PRIVATE -Wa,-muse-unaligned-vector-move)
+    endif()
+    set(CRATER_EXTRA_WARN_FLAGS -Wall -Wextra -Werror)
 endif()
 
 if(CRATER_ENABLE_SANITIZERS)
@@ -129,12 +152,18 @@ if(CRATER_BUILD_TESTS)
     foreach(t IN ITEMS test_phase0 test_phase1 test_phase2 test_phase3 test_phase4 test_crunch_bridge test_phase10 test_phase11 test_phase12 test_edge_cases test_format_compat)
         add_executable(${t} tests/${t}.c)
         target_link_libraries(${t} PRIVATE crater)
-        target_compile_options(${t} PRIVATE -Wall -Wextra -Werror)
+        target_compile_options(${t} PRIVATE ${CRATER_EXTRA_WARN_FLAGS})
+        if(MSVC)
+            target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
     endforeach()
 
     add_executable(parity_runner tests/parity/parity_runner.c)
     target_link_libraries(parity_runner PRIVATE crater)
-    target_compile_options(parity_runner PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(parity_runner PRIVATE ${CRATER_EXTRA_WARN_FLAGS})
+    if(MSVC)
+        target_compile_definitions(parity_runner PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
 
     add_test(NAME phase0_core_math_serialize COMMAND test_phase0)
     add_test(NAME phase1_preprocess_metrics_cv COMMAND test_phase1)
@@ -154,9 +183,19 @@ endif()
 if(CRATER_BUILD_BENCHES)
     add_executable(bench_crater benches/bench_crater.c)
     target_link_libraries(bench_crater PRIVATE crater)
-    target_compile_options(bench_crater PRIVATE -Wall -Wextra -Werror)
-    if(CRATER_ENABLE_NATIVE_SIMD)
-        target_compile_options(bench_crater PRIVATE -march=native)
+    target_compile_options(bench_crater PRIVATE ${CRATER_EXTRA_WARN_FLAGS})
+    if(MSVC)
+        target_compile_definitions(bench_crater PRIVATE _CRT_SECURE_NO_WARNINGS)
+        if(CRATER_ENABLE_NATIVE_SIMD)
+            target_compile_options(bench_crater PRIVATE /arch:AVX2)
+        endif()
+    else()
+        if(CRATER_ENABLE_NATIVE_SIMD)
+            target_compile_options(bench_crater PRIVATE -march=native)
+        endif()
+        if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(bench_crater PRIVATE -Wa,-muse-unaligned-vector-move)
+        endif()
     endif()
 endif()
 
@@ -164,7 +203,10 @@ if(CRATER_BUILD_EXAMPLES)
     foreach(ex IN ITEMS 01_linear_and_pipeline 02_trees_and_gbdt 03_unsupervised_pca_kmeans)
         add_executable(example_${ex} example/${ex}.c)
         target_link_libraries(example_${ex} PRIVATE crater)
-        target_compile_options(example_${ex} PRIVATE -Wall -Wextra -Werror)
+        target_compile_options(example_${ex} PRIVATE ${CRATER_EXTRA_WARN_FLAGS})
+        if(MSVC)
+            target_compile_definitions(example_${ex} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
     endforeach()
 endif()
 

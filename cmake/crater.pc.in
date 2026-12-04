@@ -7,5 +7,5 @@ Name: crater
 Description: Pure C11 classical machine learning library with AVX2/FMA and optional OpenBLAS backend
 Version: @PROJECT_VERSION@
 Libs: -L${libdir} -lcrater
-Libs.private: -lpthread -lm
+Libs.private: @CRATER_PC_LIBS_PRIVATE@
 Cflags: -I${includedir} @CRATER_PC_CFLAGS@

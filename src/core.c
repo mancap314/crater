@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "crater/core.h"
 
@@ -10,8 +12,21 @@
 #include <string.h>
 #include <time.h>
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <malloc.h>
+#include <windows.h>
+#endif
+
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||             \
+    defined(_M_IX86)
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
 #include <cpuid.h>
+#endif
 #endif
 
 const char *crater_status_str(CraterStatus status) {
@@ -66,7 +81,11 @@ void crater_error_set(CraterError *err, CraterStatus code, const char *fmt,
     va_end(args);
 }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+static __declspec(thread) CraterError g_last_err = {CRATER_OK, ""};
+#else
 static _Thread_local CraterError g_last_err = {CRATER_OK, ""};
+#endif
 
 const CraterError *crater_last_error(void) {
     return &g_last_err;
@@ -177,7 +196,28 @@ CraterCpuFeatures crater_cpu_features(void) {
                                                 memory_order_acq_rel,
                                                 memory_order_acquire)) {
         CraterCpuFeatures f = {false, false, false, false, false};
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||             \
+    defined(_M_IX86)
+#if defined(_MSC_VER)
+        int regs[4] = {0, 0, 0, 0};
+        __cpuid(regs, 0);
+        unsigned int max_leaf = (unsigned int)regs[0];
+        if (max_leaf >= 1u) {
+            __cpuid(regs, 1);
+            unsigned int ecx = (unsigned int)regs[2];
+            f.sse42 = (ecx & (1u << 20u)) != 0u;
+            f.fma = (ecx & (1u << 12u)) != 0u;
+            bool osxsave = (ecx & (1u << 27u)) != 0u;
+            bool avx = (ecx & (1u << 28u)) != 0u;
+            if (osxsave && avx && max_leaf >= 7u) {
+                int regs7[4] = {0, 0, 0, 0};
+                __cpuidex(regs7, 7, 0);
+                unsigned int ebx7 = (unsigned int)regs7[1];
+                f.avx2 = (ebx7 & (1u << 5u)) != 0u;
+                f.avx512f = (ebx7 & (1u << 16u)) != 0u;
+            }
+        }
+#else
         unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
         unsigned int max_leaf = __get_cpuid_max(0, NULL);
         if (max_leaf >= 1u) {
@@ -193,6 +233,7 @@ CraterCpuFeatures crater_cpu_features(void) {
                 f.avx512f = (ebx7 & (1u << 16u)) != 0u;
             }
         }
+#endif
 #elif defined(__aarch64__) || defined(_M_ARM64)
         f.neon = true;
 #endif
@@ -226,9 +267,16 @@ const char *crater_math_backend_name(void) {
 }
 
 double crater_wall_time_sec(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, counter;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&counter);
+    return (double)counter.QuadPart / (double)freq.QuadPart;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
 }
 
 void *crater_aligned_alloc(size_t alignment, size_t size) {
@@ -238,11 +286,15 @@ void *crater_aligned_alloc(size_t alignment, size_t size) {
     if (size == 0u) {
         size = alignment;
     }
+#ifdef _WIN32
+    return _aligned_malloc(size, alignment);
+#else
     void *ptr = NULL;
     if (posix_memalign(&ptr, alignment, size) != 0) {
         return NULL;
     }
     return ptr;
+#endif
 }
 
 void *crater_aligned_calloc(size_t alignment, size_t count, size_t elem_size) {
@@ -258,7 +310,11 @@ void *crater_aligned_calloc(size_t alignment, size_t count, size_t elem_size) {
 }
 
 void crater_aligned_free(void *ptr) {
+#ifdef _WIN32
+    _aligned_free(ptr);
+#else
     free(ptr);
+#endif
 }
 
 void crater_arena_init(CraterArena *arena, size_t default_block_size) {
